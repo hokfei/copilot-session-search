@@ -1772,6 +1772,123 @@ function restoreEnv(snap) {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
+// ---------------------------------------------------------------- build partialcarry wiring: zero derived docs publish carried store chunks when session store unavailable (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-partialcarry-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Partialcarry summary describing the session work in sufficient detail here";
+  const TURN_USER = "Partialcarry turn user message long enough to index here now";
+  const EVT = "Partialcarry event user message long enough to index here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(sessionStorePath, { recursive: true });
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-pc:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-pc",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-13T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-pc:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-pc",
+        title: SUMMARY,
+        sourceType: "user-message",
+        date: "2024-12-13T00:00:00.000Z",
+        text: TURN_USER,
+      },
+      {
+        key: "sess-pc:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-pc",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-13T00:00:00.000Z",
+        text: EVT,
+        origin: "data",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build partialcarry: zero-doc build publishes carried chunks",
+      out.includes("wrote index") && !out.includes("refusing to publish"),
+      out
+    );
+    check(
+      "build partialcarry: kept stored chunks logged",
+      out.includes("kept stored chunks for 2 chunk(s): session store unavailable"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build partialcarry: meta contains only carried store chunks",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-pc:summary:summary:0", "sess-pc:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
 // ---------------------------------------------------------------- build partialstore wiring: unreadable turns carry stored turn chunk forward (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-partialstore-"));
@@ -2609,7 +2726,6 @@ function restoreEnv(snap) {
     );
     check("read fixture db: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
     check("read fixture db: docs carry no origin", res.docs.length > 0 && res.docs.every((d) => d.origin === undefined), `got=${JSON.stringify(res.docs.map((d) => d.origin))}`);
-    check("read fixture db: sessionsReadable true", res.sessionsReadable === true, `got=${JSON.stringify(res.sessionsReadable)}`);
     check("read fixture db: sessionsReadable true", res.sessionsReadable === true, `got=${JSON.stringify(res.sessionsReadable)}`);
     check("read fixture db: checkpointsReadable true", res.checkpointsReadable === true, `got=${JSON.stringify(res.checkpointsReadable)}`);
     check("read fixture db: sessionsReadFailed false", res.sessionsReadFailed === false, `got=${JSON.stringify(res.sessionsReadFailed)}`);

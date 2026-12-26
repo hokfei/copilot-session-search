@@ -34,7 +34,6 @@ async function main() {
     titleSourceAvailable,
     sessionsReadable,
     sessionsReadFailed,
-    turnsReadable,
     turnsReadFailed,
     checkpointsReadable,
     storeReadable,
@@ -72,7 +71,6 @@ async function main() {
   // An absent store DB is different from an unreadable one: absent means
   // the source is gone, so the index converges to the remaining sources
   // instead of carrying stored chunks forever.
-  let nothingDropped = false;
   if (old) {
     // When a title source is unavailable, docs from it carry the placeholder
     // title. Keep stored titles instead of republishing placeholders over
@@ -119,13 +117,10 @@ async function main() {
         });
       }
     }
-    const presentKeys = new Set(chunks.map((c) => c.key));
-    nothingDropped =
-      old.chunks.length > 0 && old.chunks.every((oc) => presentKeys.has(oc.key));
   }
 
   assertSafeToPublish({
-    docsCount: docs.length > 0 || nothingDropped ? Math.max(docs.length, 1) : 0,
+    docsCount: chunks.length,
     failures,
     oldChunks: old ? old.chunks.length : 0,
   });
