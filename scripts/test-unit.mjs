@@ -871,8 +871,8 @@ function restoreEnv(snap) {
       }
     }
     // Seeded chunks use exact keys/hashes/titles/dates the builder derives for this fixture, so two consecutive
-    // builds reporting nothing changed proves checkpoint chunk derivation is stable (no periodic re-embed churn);
-    // the saveIndex write path is covered by the store tests and the stacked branch's wiring fixture.
+    // builds reporting nothing changed proves checkpoint derivation stability across consecutive builds
+    // (no periodic re-embed churn); the saveIndex write path is covered by the store tests above in this file.
     const out1 = runBuild();
     const out2 = runBuild();
     check("build checkpoints: first build reports nothing changed", out1.includes("nothing changed"), out1);
