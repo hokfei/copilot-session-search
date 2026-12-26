@@ -444,12 +444,10 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:x:1", hash: "hx", title: "Brand new title", sessionId: "s1", origin: "data" },
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Brand new title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
-    { key: "s1:assistant-message:m2:0", hash: "h2", title: "Stored title", sessionId: "s1" },
-    { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
     "restoreStoredTitles leaves real titles unchanged",
@@ -474,10 +472,10 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", origin: "data" },
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:a:0", hash: "h", title: "Untitled session", sessionId: "s1" },
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
     "restoreStoredTitles ignores placeholder stored titles",
