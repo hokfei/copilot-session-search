@@ -89,6 +89,17 @@ async function main() {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
     }
+    // Summary docs vanish entirely when the sessions table cannot be read;
+    // carry the stored summary chunks forward instead of publishing an
+    // index without them (they return naturally once sessions reads again).
+    if (!storeTitleSourceAvailable) {
+      const present = new Set(chunks.map((c) => c.key));
+      for (const oc of old.chunks) {
+        if (oc.sourceType === "summary" && !present.has(oc.key)) {
+          chunks.push({ ...oc });
+        }
+      }
+    }
   }
 
   const unchanged = old && chunksUnchanged(old.chunks, chunks);
