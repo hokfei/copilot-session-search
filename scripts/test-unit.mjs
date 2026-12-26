@@ -756,7 +756,7 @@ function restoreEnv(snap) {
     );
   } finally {
     restoreEnv(snap);
-    rmSync(tmpRoot, { recursive: true, force: true });
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
 // ---------------------------------------------------------------- build dual-title wiring: per-source stored titles (spawned builder, temp sources/index)
@@ -885,7 +885,7 @@ function restoreEnv(snap) {
     );
   } finally {
     restoreEnv(snap);
-    rmSync(tmpRoot, { recursive: true, force: true });
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
 // ---------------------------------------------------------------- build restore-publish wiring: stored title restored on outage republish (spawned builder, temp sources/index)
@@ -1035,7 +1035,7 @@ function restoreEnv(snap) {
     );
   } finally {
     restoreEnv(snap);
-    rmSync(tmpRoot, { recursive: true, force: true });
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
 // ---------------------------------------------------------------- build store-restore wiring: stored store title restored on outage republish (spawned builder, temp sources/index)
@@ -1166,7 +1166,7 @@ function restoreEnv(snap) {
     );
   } finally {
     restoreEnv(snap);
-    rmSync(tmpRoot, { recursive: true, force: true });
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
 {
@@ -2016,6 +2016,46 @@ function restoreEnv(snap) {
     const res = readAllDocsWithFailures();
     check("read fixture titlesrc-healthy: titleSourceAvailable === true", res.titleSourceAvailable === true, `got=${JSON.stringify(res.titleSourceAvailable)}`);
     check("read fixture titlesrc-healthy: failures []", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-storeview-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const turnUser = "This is a store-view user turn message exceeding forty chars";
+  const turnAsst = "This is a store-view assistant reply exceeding forty chars";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE VIEW sessions AS SELECT 1 AS id");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.prepare("INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)").run("sess-storeview", 0, turnUser, turnAsst, "2024-12-03T00:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    let res = null;
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture store-view: does not throw", threw === null, threw ? threw.message : "");
+    check("read fixture store-view: storeTitleSourceAvailable false", res !== null && res.storeTitleSourceAvailable === false, `got=${JSON.stringify(res && res.storeTitleSourceAvailable)}`);
+    check("read fixture store-view: sessions unreadable failure recorded", res !== null && res.failures.some((f) => f.source === dbPath && f.reason.startsWith("sessions unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
+    check(
+      "read fixture store-view: turn docs collected with placeholder title",
+      res !== null && res.docs.length === 2 && res.docs.every((d) => d.title === "Untitled session"),
+      `got=${JSON.stringify(res && res.docs)}`
+    );
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
