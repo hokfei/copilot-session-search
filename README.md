@@ -17,7 +17,7 @@ query ──embed──▶ dot product over all vectors ──▶ full ranked li
 Sources read (all read-only, rows under 40 chars skipped):
 
 - `~/.copilot/session-state/*/events.jsonl` — your and the assistant's messages
-- `~/.copilot/session-store.db` — turns and summaries, when present
+- `~/.copilot/session-store.db` — turns, summaries and checkpoints, when present
 - `~/.copilot/data.db` — session titles and dates
 
 ## Setup
@@ -117,35 +117,6 @@ future improvement 1 from the README."
 - Do one item per branch, and remove it from this list in the same change.
 - "Suggested approach" is a starting point, not a specification. A simpler
   change that meets "Done when" is fine.
-
-### 1. Index session checkpoints
-
-**Problem.** `lib/read.mjs` indexes messages, turns and session summaries, but
-not the `checkpoints` table in `~/.copilot/session-store.db`. Checkpoints are
-written when a long session is compacted and hold condensed notes on what was
-done, why, and the technical details, which makes them good search targets.
-
-**Suggested approach.** In `readSessionStoreDocs`, read `session_id`,
-`checkpoint_number`, `title`, `overview`, `history`, `work_done`,
-`technical_details`, `next_steps` and `created_at`. Add one document per
-non-empty text column, with a `sourceType` such as `checkpoint-technical` and a
-`sourceId` such as `checkpoint-3`. Leave out `important_files`, which is mostly
-paths. Reuse the existing 40-character minimum, chunking and duplicate removal.
-
-A missing `checkpoints` table should be skipped quietly, because an older store
-may not have one. Any other read problem should go through the `failures` list
-that [#1](https://github.com/hokfei/copilot-session-search/pull/1) introduced.
-
-**Cost.** The next build embeds only the new checkpoint chunks. Existing vectors
-are reused.
-
-**Done when.**
-
-- A fixture test in `scripts/test-unit.mjs` finds the checkpoint documents, and
-  a store without the table reports no failure for it.
-- `npm run build` run twice in a row says "nothing changed" the second time, if
-  no session was active in between.
-- "Sources read" in this README lists checkpoints.
 
 ### 2. Refresh titles when only the title changed
 
