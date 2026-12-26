@@ -119,17 +119,23 @@ async function main() {
     }
   }
 
-  // Zero derived docs may publish only carried chunks -- unless the events
-  // source itself failed to read, in which case publishing would silently
-  // drop every events chunk from the index.
+  // Publishing while the events source failed to read (and produced no
+  // events docs) would silently drop every events chunk from the index;
+  // refuse instead (the previous index stays untouched). An absent/empty
+  // events source with no read failure still converges.
   const eventsStateDir = resolveSourcePaths().stateDir;
   const eventsReadFailed = failures.some(
     (f) =>
       f.code === "unreadable" &&
       (f.source === eventsStateDir || f.source.endsWith("events.jsonl"))
   );
+  const derivedDataDocs = docs.some((d) => d.origin === DATA_ORIGIN);
+  const oldHasDataChunks = old
+    ? old.chunks.some((c) => c.origin === DATA_ORIGIN)
+    : false;
+  const eventsLossRefuse = eventsReadFailed && !derivedDataDocs && oldHasDataChunks;
   assertSafeToPublish({
-    docsCount: docs.length === 0 && eventsReadFailed ? 0 : chunks.length,
+    docsCount: eventsLossRefuse ? 0 : chunks.length,
     failures,
     oldChunks: old ? old.chunks.length : 0,
   });

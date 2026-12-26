@@ -591,6 +591,19 @@ function restoreEnv(snap) {
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)} date=${JSON.stringify(newChunks[0].date)}`
   );
 }
+{
+  const newChunks = [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Untitled session", date: "2025-06-06T00:00:00.000Z", sessionId: "s1", sourceType: "user-message", origin: "data" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Untitled session", date: "2024-01-01T00:00:00.000Z", sessionId: "s1", sourceType: "user-message", origin: "data" },
+  ]);
+  check(
+    "restoreStoredTitles restores date for placeholder-titled stored chunk",
+    restored === 0 && newChunks[0].title === "Untitled session" && newChunks[0].date === "2024-01-01T00:00:00.000Z",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)} date=${JSON.stringify(newChunks[0].date)}`
+  );
+}
 // ---------------------------------------------------------------- build wiring: title refresh (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-wiring-"));
@@ -2096,6 +2109,356 @@ function restoreEnv(snap) {
     check(
       "build zerofail2: meta untouched",
       JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-zf2:summary:summary:0", "sess-zf2:user-message:m1:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build eventsloss wiring: events source failed with store docs present refuses to publish (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-eventsloss-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Eventsloss summary describing the session work in sufficient detail here";
+  const EVT = "Eventsloss event user message long enough to index here now";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    writeFileSync(stateDir, "not a directory");
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-el", SUMMARY, "2024-12-16T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-el:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-el",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-16T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-el:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-el",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-16T00:00:00.000Z",
+        text: EVT,
+        origin: "data",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build eventsloss: refuses to publish when events source failed",
+      out.includes("refusing to publish"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build eventsloss: meta untouched",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-el:summary:summary:0", "sess-el:user-message:m1:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build nosessions wiring: missing sessions table converges (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-nosessions-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Nosessions summary describing the session work in sufficient detail here";
+  const TURN_USER = "Nosessions turn user message long enough to index here now";
+  const TURN_ASST = "Nosessions turn assistant reply long enough to index here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)")
+        .run("sess-ns", 0, TURN_USER, TURN_ASST, "2024-12-17T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-ns:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-ns",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-17T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-ns:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-ns",
+        title: SUMMARY,
+        sourceType: "user-message",
+        date: "2024-12-17T00:00:00.000Z",
+        text: TURN_USER,
+      },
+      {
+        key: "sess-ns:assistant-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_ASST, "utf8").digest("hex"),
+        sessionId: "sess-ns",
+        title: SUMMARY,
+        sourceType: "assistant-message",
+        date: "2024-12-17T00:00:00.000Z",
+        text: TURN_ASST,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build nosessions: missing sessions table converges",
+      out.includes("wrote index"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build nosessions: meta drops summary chunk",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-ns:assistant-message:turn-0:0", "sess-ns:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build nocheckpoints wiring: missing checkpoints table converges (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-nocheckpoints-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Nocheckpoints summary describing the session work in sufficient detail here";
+  const TECH = "Nocheckpoints checkpoint technical detail long enough to index here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-nc", SUMMARY, "2024-12-18T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-nc:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-nc",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-18T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-nc:checkpoint-technical:checkpoint-1:0",
+        hash: createHash("sha1").update(TECH, "utf8").digest("hex"),
+        sessionId: "sess-nc",
+        title: SUMMARY,
+        sourceType: "checkpoint-technical",
+        date: "2024-12-18T00:00:00.000Z",
+        text: TECH,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build nocheckpoints: missing checkpoints table converges",
+      out.includes("wrote index"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build nocheckpoints: meta drops checkpoint chunk",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-nc:summary:summary:0"]),
       `got=${JSON.stringify(gotKeys)}`
     );
   } finally {
