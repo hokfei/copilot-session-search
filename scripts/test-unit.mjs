@@ -1889,6 +1889,118 @@ function restoreEnv(snap) {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
+// ---------------------------------------------------------------- build zerofail wiring: zero derived docs refuse to publish carried store chunks when events source failed (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-zerofail-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Zerofail summary describing the session work in sufficient detail here";
+  const TURN_USER = "Zerofail turn user message long enough to index here now";
+  const EVT = "Zerofail event user message long enough to index here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    writeFileSync(stateDir, "not a directory");
+    mkdirSync(sessionStorePath, { recursive: true });
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-zf:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-zf",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-14T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-zf:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-zf",
+        title: SUMMARY,
+        sourceType: "user-message",
+        date: "2024-12-14T00:00:00.000Z",
+        text: TURN_USER,
+      },
+      {
+        key: "sess-zf:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-zf",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-14T00:00:00.000Z",
+        text: EVT,
+        origin: "data",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build zerofail: refuses to publish when events source failed",
+      out.includes("refusing to publish"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build zerofail: meta untouched (all seeded chunks remain)",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-zf:summary:summary:0", "sess-zf:user-message:m1:0", "sess-zf:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
 // ---------------------------------------------------------------- build partialstore wiring: unreadable turns carry stored turn chunk forward (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-partialstore-"));

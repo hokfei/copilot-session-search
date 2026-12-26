@@ -119,8 +119,17 @@ async function main() {
     }
   }
 
+  // Zero derived docs may publish only carried chunks -- unless the events
+  // source itself failed to read, in which case publishing would silently
+  // drop every events chunk from the index.
+  const eventsStateDir = resolveSourcePaths().stateDir;
+  const eventsReadFailed = failures.some(
+    (f) =>
+      f.reason.startsWith("unreadable:") &&
+      (f.source === eventsStateDir || f.source.endsWith("events.jsonl"))
+  );
   assertSafeToPublish({
-    docsCount: chunks.length,
+    docsCount: docs.length === 0 && eventsReadFailed ? 0 : chunks.length,
     failures,
     oldChunks: old ? old.chunks.length : 0,
   });
