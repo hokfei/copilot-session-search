@@ -437,8 +437,8 @@ function restoreEnv(snap) {
     { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
   ]);
   check(
-    "restoreStoredTitles new chunk inherits session title",
-    restored === 1 && newChunks[0].title === "Stored title",
+    "restoreStoredTitles new key keeps placeholder (same session)",
+    restored === 0 && newChunks[0].title === "Untitled session",
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
@@ -487,7 +487,7 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s2:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s2" },
+    { key: "s2:user-message:m9:0", hash: "hx", title: "Untitled session", sessionId: "s2" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
@@ -523,8 +523,8 @@ function restoreEnv(snap) {
     { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message" },
   ]);
   check(
-    "restoreStoredTitles new key inherits same-source-type title",
-    restored === 1 && newChunks[0].title === "Data title",
+    "restoreStoredTitles new key keeps placeholder (no cross-key restore)",
+    restored === 0 && newChunks[0].title === "Untitled session",
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
@@ -577,6 +577,7 @@ function restoreEnv(snap) {
         cwd: extRoot,
         env: spawnEnv,
         encoding: "utf8",
+        timeout: 120000,
       });
     } catch (err) {
       return String(err.stdout || "") + String(err.stderr || "");
@@ -759,6 +760,7 @@ function restoreEnv(snap) {
         cwd: extRoot,
         env: spawnEnv,
         encoding: "utf8",
+        timeout: 120000,
       });
     } catch (err) {
       return String(err.stdout || "") + String(err.stderr || "");
@@ -1612,6 +1614,88 @@ function restoreEnv(snap) {
       res.failures.some((f) => f.source === fileAsState && f.reason.startsWith("unreadable:")),
       `got=${JSON.stringify(res.failures)}`
     );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-titlesrc-nostable-"));
+  const dataDbPath = join(tmpRoot, "data.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const setup = new DatabaseSync(dataDbPath);
+  try {
+    setup.exec("CREATE TABLE other (x TEXT)");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = join(tmpRoot, "no-store.db");
+  process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    check("read fixture titlesrc-nostable: titleSourceAvailable === false", res.titleSourceAvailable === false, `got=${JSON.stringify(res.titleSourceAvailable)}`);
+    check("read fixture titlesrc-nostable: exactly 1 failure for missing sessions table", res.failures.length === 1 && res.failures[0].source === dataDbPath && res.failures[0].reason === "missing table 'sessions'", `got=${JSON.stringify(res.failures)}`);
+    check("read fixture titlesrc-nostable: docs []", res.docs.length === 0, `got=${res.docs.length}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-titlesrc-view-"));
+  const dataDbPath = join(tmpRoot, "data.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const setup = new DatabaseSync(dataDbPath);
+  try {
+    setup.exec("CREATE VIEW sessions AS SELECT 1 AS id");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = join(tmpRoot, "no-store.db");
+  process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    let res = null;
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture titlesrc-view: does not throw", threw === null, threw ? threw.message : "");
+    check("read fixture titlesrc-view: titleSourceAvailable === false", res !== null && res.titleSourceAvailable === false, `got=${JSON.stringify(res && res.titleSourceAvailable)}`);
+    check("read fixture titlesrc-view: titles unreadable failure recorded", res !== null && res.failures.some((f) => f.source === dataDbPath && f.reason.startsWith("titles unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-titlesrc-healthy-"));
+  const dataDbPath = join(tmpRoot, "data.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const setup = new DatabaseSync(dataDbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)").run("sess-titlesrc-healthy", "Healthy title", "2024-06-07T08:09:10.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = join(tmpRoot, "no-store.db");
+  process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    check("read fixture titlesrc-healthy: titleSourceAvailable === true", res.titleSourceAvailable === true, `got=${JSON.stringify(res.titleSourceAvailable)}`);
+    check("read fixture titlesrc-healthy: failures []", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
