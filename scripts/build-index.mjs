@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { extRoot, modelName } from "../lib/paths.mjs";
+import { extRoot, modelName, DATA_ORIGIN } from "../lib/paths.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { chunkText, chunkKey, sha1 } from "../lib/chunk.mjs";
 import { embedDocuments, disposeEmbedder } from "../lib/embed.mjs";
@@ -65,7 +65,7 @@ async function main() {
     console.log(`WARNING: partial index — ${failures.length} source problem(s):`);
     for (const f of failures) console.log(`WARNING:   ${f.source}: ${f.reason}`);
   }
-  if (!titleSourceAvailable && docs.some((d) => d.origin === "data")) {
+  if (!titleSourceAvailable && docs.some((d) => d.origin === DATA_ORIGIN)) {
     console.log("WARNING: title source (data.db) unavailable — event chunks may carry placeholder titles");
   }
 

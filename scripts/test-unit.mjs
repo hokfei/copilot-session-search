@@ -578,6 +578,19 @@ function restoreEnv(snap) {
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
+{
+  const newChunks = [
+    { key: "s1:user-message:turn-0:0", hash: "h1", title: "Untitled session", date: "2024-02-02T00:00:00.000Z", sessionId: "s1", sourceType: "user-message" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:turn-0:0", hash: "h1", title: "Stored summary title", date: "2024-01-01T00:00:00.000Z", sessionId: "s1", sourceType: "user-message" },
+  ], { restoreStoreTitles: true });
+  check(
+    "restoreStoredTitles does not overwrite a real store date",
+    restored === 1 && newChunks[0].title === "Stored summary title" && newChunks[0].date === "2024-02-02T00:00:00.000Z",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)} date=${JSON.stringify(newChunks[0].date)}`
+  );
+}
 // ---------------------------------------------------------------- build wiring: title refresh (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-wiring-"));
@@ -1163,6 +1176,98 @@ function restoreEnv(snap) {
       "build storerestore: missing sessions table reported",
       out.includes("missing table 'sessions'"),
       `got=${JSON.stringify(out)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build nowarn wiring: no title-source warning without event docs (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-nowarn-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Nowarn summary describing the session work in sufficient detail here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const storeDb = new DatabaseSync(sessionStorePath);
+    try {
+      storeDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      storeDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      storeDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-nw", SUMMARY, "2024-12-04T00:00:00.000Z");
+    } finally {
+      storeDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunk = {
+      key: "sess-nw:summary:summary:0",
+      hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+      sessionId: "sess-nw",
+      title: SUMMARY,
+      sourceType: "summary",
+      date: "2024-12-04T00:00:00.000Z",
+      text: SUMMARY,
+    };
+    saveIndex([[1, 0, 0, 0]], [chunk], 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build nowarn: seeded store-only build reports nothing changed",
+      out.includes("nothing changed"),
+      out
+    );
+    check(
+      "build nowarn: no title-source warning without event docs",
+      !out.includes("WARNING: title source"),
+      out
     );
   } finally {
     restoreEnv(snap);
