@@ -28,7 +28,7 @@ function buildChunks(docs) {
 async function main() {
   process.chdir(extRoot);
   sweepStaleTempFiles();
-  const { docs, failures, titleSourceAvailable, storeTitleSourceAvailable } = readAllDocsWithFailures();
+  const { docs, failures, titleSourceAvailable, storeTitleSourceAvailable, storeDbAbsent } = readAllDocsWithFailures();
   console.log(`sources: ${docs.length} documents`);
   const chunks = buildChunks(docs);
   console.log(`chunks: ${chunks.length}`);
@@ -58,6 +58,10 @@ async function main() {
 
   // Outage handling runs before the publish guard so carried chunks count
   // as publishable content when a source produced no documents at all.
+  // An absent store DB is different from an unreadable one: absent means
+  // the source is gone, so the index converges to the remaining sources
+  // instead of carrying stored chunks forever.
+  let nothingDropped = false;
   if (old) {
     // When a title source is unavailable, docs from it carry the placeholder
     // title. Keep stored titles instead of republishing placeholders over
@@ -65,17 +69,17 @@ async function main() {
     if (!titleSourceAvailable || !storeTitleSourceAvailable) {
       const kept = restoreStoredTitles(chunks, old.chunks, {
         restoreDataTitles: !titleSourceAvailable,
-        restoreStoreTitles: !storeTitleSourceAvailable,
+        restoreStoreTitles: !storeTitleSourceAvailable && !storeDbAbsent,
       });
       if (kept > 0) {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
     }
-    // Session-store docs vanish when the store cannot be read (absent DB,
-    // or missing/unreadable sessions table for summaries). Carry stored
-    // session-store chunks forward instead of publishing an index without
-    // them; they return naturally once the store reads again.
-    if (!storeTitleSourceAvailable) {
+    // Session-store docs vanish when the store cannot be read (present but
+    // unreadable, or missing/unreadable sessions table for summaries).
+    // Carry stored session-store chunks forward instead of publishing an
+    // index without them; they return naturally once the store reads again.
+    if (!storeTitleSourceAvailable && !storeDbAbsent) {
       const present = new Set(chunks.map((c) => c.key));
       let carried = 0;
       for (const oc of old.chunks) {
@@ -92,10 +96,12 @@ async function main() {
         });
       }
     }
+    const presentKeys = new Set(chunks.map((c) => c.key));
+    nothingDropped = old.chunks.every((oc) => presentKeys.has(oc.key));
   }
 
   assertSafeToPublish({
-    docsCount: chunks.length,
+    docsCount: docs.length > 0 || nothingDropped ? Math.max(docs.length, 1) : 0,
     failures,
     oldChunks: old ? old.chunks.length : 0,
   });

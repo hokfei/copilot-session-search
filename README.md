@@ -78,9 +78,10 @@ npm run build
   changed or the index was rebuilt, which forces a full rebuild anyway), and
   the build says so when it kept titles; renames apply once the source is
   readable again. Session-store chunks (summaries, turns, checkpoints) are
-  likewise kept in the index while the session store cannot be read, and the
-  build says so. A readable source with no row for a session publishes the
-  placeholder title instead.
+  likewise kept in the index while the session store is present but cannot
+  be read, and the build says so; a deleted store file lets the index
+  converge to the remaining sources instead. A readable source with no row
+  for a session publishes the placeholder title instead.
 - For an hourly refresh: `npm run schedule` registers an OS scheduled task
   (Windows Task Scheduler, or prints a cron line elsewhere) that runs
   `scripts/daily-reindex.mjs`. A `last-run.txt` hour stamp guarantees it
