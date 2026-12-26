@@ -2001,6 +2001,108 @@ function restoreEnv(snap) {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
+// ---------------------------------------------------------------- build zerofail2 wiring: zero derived docs refuse to publish carried store chunks when events file unreadable (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-zerofail2-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Zerofail2 summary describing the session work in sufficient detail here";
+  const EVT = "Zerofail2 event user message long enough to index here now";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionStorePath, { recursive: true });
+    mkdirSync(join(stateDir, "sess-zf2", "events.jsonl"), { recursive: true });
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-zf2:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-zf2",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-15T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-zf2:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-zf2",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-15T00:00:00.000Z",
+        text: EVT,
+        origin: "data",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build zerofail2: refuses to publish when events file unreadable",
+      out.includes("refusing to publish"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build zerofail2: meta untouched",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-zf2:summary:summary:0", "sess-zf2:user-message:m1:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
 // ---------------------------------------------------------------- build partialstore wiring: unreadable turns carry stored turn chunk forward (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-partialstore-"));
@@ -3608,6 +3710,57 @@ function restoreEnv(snap) {
     check("read fixture garbage-store: does not throw", threw === null, threw ? threw.message : "");
     check("read fixture garbage-store: sessionsReadFailed true", res !== null && res.sessionsReadFailed === true, `got=${JSON.stringify(res && res.sessionsReadFailed)} failures=${JSON.stringify(res && res.failures)}`);
     check("read fixture garbage-store: no missing-table misclassification", res !== null && !res.failures.some((f) => f.reason === "missing table 'sessions'"), `got=${JSON.stringify(res && res.failures.map((f) => f.reason))}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-eventsdir-"));
+  const stateDir = join(tmpRoot, "state");
+  const eventsPath = join(stateDir, "sess-ed", "events.jsonl");
+  mkdirSync(eventsPath, { recursive: true });
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = join(tmpRoot, "no-store.db");
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+  try {
+    let res = null;
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture events-dir: does not throw", threw === null, threw ? threw.message : "");
+    check("read fixture events-dir: unreadable failure with code recorded", res !== null && res.failures.some((f) => f.source === eventsPath && f.code === "unreadable" && typeof f.reason === "string" && f.reason.startsWith("unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
+    check("read fixture events-dir: docs empty", res !== null && res.docs.length === 0, `got=${JSON.stringify(res && res.docs)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-noevents-"));
+  const stateDir = join(tmpRoot, "state");
+  mkdirSync(join(stateDir, "sess-ne"), { recursive: true });
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = join(tmpRoot, "no-store.db");
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+  try {
+    let res = null;
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture no-events: docs empty", res !== null && res.docs.length === 0, `threw=${JSON.stringify(threw && threw.message)} got=${JSON.stringify(res && res.docs)}`);
+
+    check("read fixture no-events: no failures (ENOENT skip is quiet)", res !== null && res.failures.length === 0, `got=${JSON.stringify(res && res.failures)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
