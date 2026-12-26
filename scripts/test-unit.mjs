@@ -1,5 +1,5 @@
 import { searchVectors } from "../lib/search.mjs";
-import { saveIndex, loadIndex, assertSafeToPublish, modelFileIdentity, shouldFullReembed, partialWarningSuffix, formatDoneLine, sweepStaleTempFiles } from "../lib/store.mjs";
+import { saveIndex, loadIndex, assertSafeToPublish, modelFileIdentity, shouldFullReembed, chunksUnchanged, partialWarningSuffix, formatDoneLine, sweepStaleTempFiles } from "../lib/store.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { extRoot, indexBinPath, indexMetaPath, modelName } from "../lib/paths.mjs";
 import {
@@ -268,6 +268,147 @@ function restoreEnv(snap) {
   check(
     "shouldFullReembed both null → false",
     shouldFullReembed({ modelIdentity: null }, null) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged identical chunks => true",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+    ]) === true
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged ignores date differences => true",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2025-03-03T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2025-04-04T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2025-05-05T00:00:00.000Z" },
+    ]) === true
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged title-only change => false",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha renamed", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+    ]) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged hash change => false",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb999", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+    ]) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged key change => false",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:9", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+    ]) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged extra chunk => false",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+      { key: "s3:user-message:m9:0", hash: "ddd444", title: "Gamma title", date: "2024-03-03T00:00:00.000Z" },
+    ]) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged missing chunk => false",
+    chunksUnchanged(oldChunks, [
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    ]) === false
+  );
+}
+{
+  const oldChunks = [
+    { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+  ];
+  check(
+    "chunksUnchanged order-independent => true",
+    chunksUnchanged(oldChunks, [
+      { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+    ]) === true
+  );
+}
+{
+  check("chunksUnchanged both empty => true", chunksUnchanged([], []) === true);
+}
+{
+  check(
+    "chunksUnchanged missing old title vs titled new => false",
+    chunksUnchanged(
+      [{ key: "k", hash: "h" }],
+      [{ key: "k", hash: "h", title: "Now titled" }]
+    ) === false
+  );
+}
+{
+  check(
+    "chunksUnchanged both titleless same key/hash => true",
+    chunksUnchanged(
+      [{ key: "k", hash: "h" }],
+      [{ key: "k", hash: "h" }]
+    ) === true
   );
 }
 {

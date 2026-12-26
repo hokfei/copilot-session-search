@@ -109,31 +109,6 @@ index.meta.json        chunk metadata (generated, gitignored)
 index.lock             publish lock (transient, gitignored)
 ```
 
-## Future improvements
-
-Each item is a self-contained prompt. To use one, ask Copilot: "Implement
-future improvement 1 from the README."
-
-- Do one item per branch, and remove it from this list in the same change.
-- "Suggested approach" is a starting point, not a specification. A simpler
-  change that meets "Done when" is fine.
-
-### 1. Refresh titles when only the title changed
-
-**Problem.** `scripts/build-index.mjs` treats the index as unchanged when every
-chunk has the same key and text hash. If a session is only renamed, the build
-writes nothing and results show the old title until some other text changes.
-
-**Suggested approach.** Include `title` in the `unchanged` comparison. Text
-hashes stay the same, so vectors are reused and nothing is embedded again. Leave
-`date` out: it can fall back to the log file's modified time, which would cause
-needless rewrites. Moving the comparison into a small function in
-`lib/store.mjs` lets it be tested without the model.
-
-**Done when.** A unit test shows that a changed title counts as a change and
-identical chunks do not. After renaming a session, `npm run build` reports
-`embed: 0` if no other text changed, and search shows the new title.
-
 ## License
 
 MIT

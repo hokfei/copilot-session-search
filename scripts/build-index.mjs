@@ -3,7 +3,7 @@ import { extRoot, modelName } from "../lib/paths.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { chunkText, chunkKey, sha1 } from "../lib/chunk.mjs";
 import { embedDocuments, disposeEmbedder } from "../lib/embed.mjs";
-import { loadIndex, saveIndex, assertSafeToPublish, modelFileIdentity, resolveIndexPaths, shouldFullReembed, sweepStaleTempFiles, formatDoneLine, partialWarningSuffix } from "../lib/store.mjs";
+import { loadIndex, saveIndex, assertSafeToPublish, modelFileIdentity, resolveIndexPaths, shouldFullReembed, chunksUnchanged, sweepStaleTempFiles, formatDoneLine, partialWarningSuffix } from "../lib/store.mjs";
 
 function buildChunks(docs) {
   const chunks = [];
@@ -75,13 +75,7 @@ async function main() {
     });
   }
 
-  const unchanged =
-    old &&
-    old.chunks.length === chunks.length &&
-    chunks.every((c) => {
-      const prev = oldByKey.get(c.key);
-      return prev && prev.hash === c.hash;
-    });
+  const unchanged = old && chunksUnchanged(old.chunks, chunks);
   if (unchanged) {
     console.log(`nothing changed, index untouched${partialWarningSuffix(failures)}`);
     return;
