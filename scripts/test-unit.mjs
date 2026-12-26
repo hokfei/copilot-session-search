@@ -411,6 +411,21 @@ function restoreEnv(snap) {
     ) === true
   );
 }
+{
+  check(
+    "chunksUnchanged duplicate key replacement => false",
+    chunksUnchanged(
+      [
+        { key: "k1", hash: "h", title: "T" },
+        { key: "k2", hash: "h", title: "T" },
+      ],
+      [
+        { key: "k1", hash: "h", title: "T" },
+        { key: "k1", hash: "h", title: "T" },
+      ]
+    ) === false
+  );
+}
 // ---------------------------------------------------------------- restoreStoredTitles
 {
   const newChunks = [
@@ -482,6 +497,47 @@ function restoreEnv(snap) {
   check(
     "restoreStoredTitles per-session isolation",
     restored === 1 && newChunks[0].title === "Other session title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message" },
+  ]);
+  check(
+    "restoreStoredTitles same-key title wins over session summary title",
+    restored === 1 && newChunks[0].title === "Data title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message" },
+  ]);
+  check(
+    "restoreStoredTitles new key inherits same-source-type title",
+    restored === 1 && newChunks[0].title === "Data title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
+  ]);
+  check(
+    "restoreStoredTitles new key keeps placeholder when only other source stored",
+    restored === 0 && newChunks[0].title === "Untitled session",
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
@@ -637,6 +693,156 @@ function restoreEnv(snap) {
       "build wiring: readable title source republishes placeholder title",
       metaAfterReadableTitle === "Untitled session" && out.includes("wrote index"),
       `got title=${JSON.stringify(metaAfterReadableTitle)} out=${JSON.stringify(out)}`
+    );
+
+    // Step 5: title source returns after the outage with the renamed title;
+    // the rename must apply again over the placeholder published in Step 4.
+    unlinkSync(dataDbPath);
+    const restoredDb = new DatabaseSync(dataDbPath);
+    try {
+      restoredDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      restoredDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-wire", "Wiring renamed title", "2024-09-01T00:00:00.000Z");
+    } finally {
+      restoredDb.close();
+    }
+    out = runBuild();
+    const metaAfterRestoredTitle = JSON.parse(readFileSync(indexMeta, "utf8")).chunks[0].title;
+    check(
+      "build wiring: rename applies again after outage",
+      metaAfterRestoredTitle === "Wiring renamed title" && out.includes("wrote index"),
+      `got title=${JSON.stringify(metaAfterRestoredTitle)} out=${JSON.stringify(out)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+// ---------------------------------------------------------------- build dual-title wiring: per-source stored titles (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-dualtitle-"));
+  const stateDir = join(tmpRoot, "state");
+  const sessionDir = join(stateDir, "sess-dual");
+  const SUMMARY = "Dual summary title text that describes the session work in detail";
+  const EVT = "Dual events user message text that is long enough to be indexed here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        type: "user.message",
+        id: "e1",
+        data: { content: EVT, messageId: "m1" },
+      }) + "\n",
+      "utf8"
+    );
+    const storeDb = new DatabaseSync(sessionStorePath);
+    try {
+      storeDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      storeDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      storeDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-dual", SUMMARY, "2024-11-01T00:00:00.000Z");
+    } finally {
+      storeDb.close();
+    }
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      setupDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-dual", "Dual data title", "2024-11-01T00:00:00.000Z");
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-dual:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-dual",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-11-01T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-dual:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-dual",
+        title: "Dual data title",
+        sourceType: "user-message",
+        date: "2024-11-01T00:00:00.000Z",
+        text: EVT,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    unlinkSync(dataDbPath);
+    const out = runBuild();
+    check(
+      "build dualtitle: outage build reports nothing changed",
+      out.includes("nothing changed"),
+      `got=${JSON.stringify(out)}`
+    );
+    const metaChunks = JSON.parse(readFileSync(indexMeta, "utf8")).chunks;
+    const summaryTitle = metaChunks.find((c) => c.key === "sess-dual:summary:summary:0")?.title;
+    const userMessageTitle = metaChunks.find((c) => c.key === "sess-dual:user-message:m1:0")?.title;
+    check(
+      "build dualtitle: meta titles preserved per source",
+      summaryTitle === SUMMARY && userMessageTitle === "Dual data title",
+      `got summary title=${JSON.stringify(summaryTitle)} user-message title=${JSON.stringify(userMessageTitle)}`
     );
   } finally {
     restoreEnv(snap);
