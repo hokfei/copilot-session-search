@@ -18,6 +18,7 @@ function buildChunks(docs) {
         sourceType: doc.sourceType,
         date: doc.date,
         text,
+        origin: doc.origin,
       });
     });
   }
@@ -35,13 +36,9 @@ async function main() {
   // Capture once: a mid-build model-file replacement must not bless old vectors.
   const buildModel = { name: modelName, identity: modelFileIdentity() };
   let old = null;
-  // Captured before the model-change branches below null `old`: stored
-  // titles must survive a model swap during a title-source outage too.
-  let storedChunksForRestore = null;
   if (existsSync(resolveIndexPaths().meta)) {
     try {
       old = loadIndex();
-      storedChunksForRestore = old ? old.chunks : null;
       if (old && old.meta.model !== modelName) {
         console.log(
           `model changed (${old.meta.model} -> ${modelName}), full re-embed`
@@ -77,15 +74,14 @@ async function main() {
         vector: old.vectors.slice(i * old.dims, (i + 1) * old.dims),
       });
     });
-  }
-
-  // When the title source (data.db) is unavailable, events docs carry the
-  // placeholder title. Keep stored titles instead of republishing
-  // placeholders over them; renames apply again once the source reads.
-  if (!titleSourceAvailable && storedChunksForRestore) {
-    const kept = restoreStoredTitles(chunks, storedChunksForRestore);
-    if (kept > 0) {
-      console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
+    // When the title source (data.db) is unavailable, events docs carry the
+    // placeholder title. Keep stored titles instead of republishing
+    // placeholders over them; renames apply again once the source reads.
+    if (!titleSourceAvailable) {
+      const kept = restoreStoredTitles(chunks, old.chunks);
+      if (kept > 0) {
+        console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
+      }
     }
   }
 

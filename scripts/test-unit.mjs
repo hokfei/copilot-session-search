@@ -429,7 +429,7 @@ function restoreEnv(snap) {
 // ---------------------------------------------------------------- restoreStoredTitles
 {
   const newChunks = [
-    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1" },
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
@@ -444,7 +444,7 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:x:1", hash: "hx", title: "Brand new title", sessionId: "s1" },
+    { key: "s1:x:1", hash: "hx", title: "Brand new title", sessionId: "s1", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
@@ -459,7 +459,7 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s3:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s3" },
+    { key: "s3:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s3", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
@@ -474,7 +474,7 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1" },
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:a:0", hash: "h", title: "Untitled session", sessionId: "s1" },
@@ -487,7 +487,7 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s2:user-message:m9:0", hash: "hx", title: "Untitled session", sessionId: "s2" },
+    { key: "s2:user-message:m9:0", hash: "hx", title: "Untitled session", sessionId: "s2", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
     { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
@@ -502,25 +502,25 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:user-message:m1:0", hash: "h2", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
-    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
-    "restoreStoredTitles same-key title wins over session summary title",
+    "restoreStoredTitles same-key restore uses chunk's own stored title",
     restored === 1 && newChunks[0].title === "Data title",
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
 {
   const newChunks = [
-    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
-    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
     "restoreStoredTitles new key keeps placeholder (no cross-key restore)",
@@ -530,13 +530,26 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message" },
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
   ]);
   check(
     "restoreStoredTitles new key keeps placeholder when only other source stored",
+    restored === 0 && newChunks[0].title === "Untitled session",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Untitled session", sessionId: "s1", sourceType: "summary", origin: "store" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Old summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+  ]);
+  check(
+    "restoreStoredTitles does not restore session-store chunks",
     restored === 0 && newChunks[0].title === "Untitled session",
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
