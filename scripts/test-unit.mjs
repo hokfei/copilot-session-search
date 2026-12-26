@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 process.chdir(extRoot);
 
@@ -462,6 +463,426 @@ function restoreEnv(snap) {
     check("read fixture db: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
   } finally {
     restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-checkpoints-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "This is a checkpoint session summary text exceeding forty characters";
+  const cp3Title = "Checkpoint three title unique text for checkpoint fixture 3A";
+  const cp3Overview = "Checkpoint three overview unique text for checkpoint fixture 3B";
+  const cp3History = "Checkpoint three history unique text for checkpoint fixture 3C";
+  const cp3WorkDone = "Checkpoint three work done unique text for checkpoint fixture 3D";
+  const cp3Technical = "Checkpoint three technical unique text for checkpoint fixture 3E";
+  const cp3NextSteps = "Checkpoint three next steps unique text for checkpoint fixture 3F";
+  const cp3ImportantFiles = "Checkpoint three important files unique text for fixture 3G excluded";
+  const cp4Technical = "Checkpoint four technical unique text for checkpoint fixture 4E";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-cp1", summaryText, "2024-05-06T07:08:09.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-cp1", 3, cp3Title, cp3Overview, cp3History, cp3WorkDone, cp3Technical, cp3ImportantFiles, cp3NextSteps, "2024-05-06T08:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-cp1", 4, null, "short", null, null, cp4Technical, null, null, "2024-05-06T09:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    const checkpointDocs = res.docs.filter((d) => d.sourceType.startsWith("checkpoint-"));
+    check("read fixture checkpoints: exactly 7 checkpoint docs", checkpointDocs.length === 7, `got=${checkpointDocs.length} docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`);
+    check("read fixture checkpoints: collects 8 docs (summary+7 checkpoints)", res.docs.length === 8, `got=${res.docs.length}`);
+    check(
+      "read fixture checkpoints: cp3 title doc present",
+      res.docs.some((d) => d.text === cp3Title && d.sourceType === "checkpoint-title" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp3 overview doc present",
+      res.docs.some((d) => d.text === cp3Overview && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp3 history doc present",
+      res.docs.some((d) => d.text === cp3History && d.sourceType === "checkpoint-history" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp3 work-done doc present",
+      res.docs.some((d) => d.text === cp3WorkDone && d.sourceType === "checkpoint-work-done" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp3 technical doc present",
+      res.docs.some((d) => d.text === cp3Technical && d.sourceType === "checkpoint-technical" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp3 next-steps doc present",
+      res.docs.some((d) => d.text === cp3NextSteps && d.sourceType === "checkpoint-next-steps" && d.sourceId === "checkpoint-3" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: cp4 technical doc present",
+      res.docs.some((d) => d.text === cp4Technical && d.sourceType === "checkpoint-technical" && d.sourceId === "checkpoint-4" && d.sessionId === "sess-cp1")
+    );
+    check(
+      "read fixture checkpoints: no doc has short cp4 overview text",
+      !res.docs.some((d) => d.text === "short")
+    );
+    check(
+      "read fixture checkpoints: cp3 docs title is session summary",
+      checkpointDocs.filter((d) => d.sourceId === "checkpoint-3").length === 6 &&
+        checkpointDocs.filter((d) => d.sourceId === "checkpoint-3").every((d) => d.title === summaryText),
+      `got=${JSON.stringify(checkpointDocs.map((d) => d.title))}`
+    );
+    check(
+      "read fixture checkpoints: cp3 docs date is checkpoint created_at",
+      checkpointDocs.filter((d) => d.sourceId === "checkpoint-3").length === 6 &&
+        checkpointDocs.filter((d) => d.sourceId === "checkpoint-3").every((d) => d.date === "2024-05-06T08:00:00.000Z"),
+      `got=${JSON.stringify(checkpointDocs.map((d) => d.date))}`
+    );
+    check(
+      "read fixture checkpoints: cp4 technical title is session summary",
+      res.docs.some((d) => d.text === cp4Technical && d.title === summaryText),
+      `got=${JSON.stringify(res.docs.filter((d) => d.text === cp4Technical).map((d) => d.title))}`
+    );
+    check(
+      "read fixture checkpoints: cp4 technical date is checkpoint created_at",
+      res.docs.some((d) => d.text === cp4Technical && d.date === "2024-05-06T09:00:00.000Z"),
+      `got=${JSON.stringify(res.docs.filter((d) => d.text === cp4Technical).map((d) => d.date))}`
+    );
+    check(
+      "read fixture checkpoints: no doc text equals important_files",
+      !res.docs.some((d) => d.text === cp3ImportantFiles)
+    );
+    check("read fixture checkpoints: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-nocheckpoints-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "This is a no-checkpoints session summary text exceeding forty chars";
+  const turnUser = "This is a no-checkpoints user turn message exceeding forty chars 555";
+  const turnAsst = "This is a no-checkpoints assistant turn reply exceeding forty chars 666";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-nocp1", summaryText, "2024-06-07T08:09:10.000Z");
+    setup.prepare("INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)").run("sess-nocp1", 0, turnUser, turnAsst, "2024-06-07T09:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    check("read fixture no-checkpoints-table: collects 3 docs (summary+2 turns)", res.docs.length === 3, `got=${res.docs.length} docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`);
+    check(
+      "read fixture no-checkpoints-table: summary doc present",
+      res.docs.some((d) => d.sourceType === "summary" && d.text === summaryText)
+    );
+    check(
+      "read fixture no-checkpoints-table: turn user doc present",
+      res.docs.some((d) => d.text === turnUser && d.sourceType === "user-message" && d.sourceId === "turn-0")
+    );
+    check(
+      "read fixture no-checkpoints-table: turn assistant doc present",
+      res.docs.some((d) => d.text === turnAsst && d.sourceType === "assistant-message" && d.sourceId === "turn-0")
+    );
+    check("read fixture no-checkpoints-table: no failures (quiet skip)", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-badcheckpoints-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "This is a bad-checkpoints session summary text exceeding forty chars";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-badcp1", summaryText, "2024-07-08T09:10:11.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number) VALUES (?, ?)").run("sess-badcp1", 1);
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    let res = { docs: [], failures: [] };
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture bad-checkpoints-table: does not throw", threw === null, threw ? threw.message : "");
+    check(
+      "read fixture bad-checkpoints-table: summary doc still collected",
+      res.docs.some((d) => d.sourceType === "summary" && d.text === summaryText),
+      `got docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`
+    );
+    check("read fixture bad-checkpoints-table: exactly 1 failure", res.failures.length === 1, `got=${JSON.stringify(res.failures)}`);
+    check(
+      "read fixture bad-checkpoints-table: failure reason mentions checkpoints",
+      res.failures.length === 1 && /checkpoint/i.test(res.failures[0].reason),
+      `got=${JSON.stringify(res.failures)}`
+    );
+    check(
+      "read fixture bad-checkpoints-table: failure source is dbPath",
+      res.failures.length === 1 && res.failures[0].source === dbPath,
+      `got=${JSON.stringify(res.failures)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-cp-fallbacks-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "Checkpoint fallbacks known-session summary text exceeding forty chars";
+  const orphanOverview = "Orphan checkpoint overview unique text for fallback fixture 1A";
+  const knownOverview = "Known checkpoint overview unique text for fallback fixture 2A";
+  const overview39 = "123456789012345678901234567890123456789";
+  const overview40 = "1234567890123456789012345678901234567890";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-known", summaryText, "2024-07-01T00:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-orphan", 1, null, orphanOverview, null, null, null, null, null, "2024-07-02T00:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-known", 2, null, knownOverview, null, null, null, null, null, null);
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-known", 3, null, overview39, null, null, null, null, null, null);
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-known", 4, null, overview40, null, null, null, null, null, null);
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    const checkpointDocs = res.docs.filter((d) => d.sourceType.startsWith("checkpoint-"));
+    check("read fixture checkpoint fallbacks: exactly 3 checkpoint docs", checkpointDocs.length === 3, `got=${checkpointDocs.length} docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`);
+    check(
+      "read fixture checkpoint fallbacks: orphan ckpt1 overview has Untitled title and checkpoint date",
+      res.docs.some((d) => d.text === orphanOverview && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-1" && d.title === "Untitled session" && d.date === "2024-07-02T00:00:00.000Z"),
+      `got=${JSON.stringify(res.docs.filter((d) => d.sourceId === "checkpoint-1"))}`
+    );
+    check(
+      "read fixture checkpoint fallbacks: known ckpt2 overview has session title and session date fallback",
+      res.docs.some((d) => d.text === knownOverview && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-2" && d.title === summaryText && d.date === "2024-07-01T00:00:00.000Z"),
+      `got=${JSON.stringify(res.docs.filter((d) => d.sourceId === "checkpoint-2"))}`
+    );
+    check(
+      "read fixture checkpoint fallbacks: no doc has 39-char overview text",
+      !res.docs.some((d) => d.text === overview39)
+    );
+    check(
+      "read fixture checkpoint fallbacks: ckpt4 40-char overview doc present",
+      res.docs.some((d) => d.text === overview40 && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-4")
+    );
+    check("read fixture checkpoint fallbacks: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-cp-order-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "Checkpoint order fixture session summary text exceeding forty chars";
+  const sharedOverview = "Shared checkpoint overview identical text for dedupe order 5A";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-ord", summaryText, "2024-08-01T00:00:00.000Z");
+    // Deliberately insert checkpoint 5 before checkpoint 3: only ORDER BY
+    // checkpoint_number makes ckpt3 the dedupe winner for the identical
+    // overview text; insertion/rowid order would keep ckpt5 instead.
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-ord", 5, null, sharedOverview, null, null, null, null, null, "2024-08-01T01:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-ord", 3, null, sharedOverview, null, null, null, null, null, "2024-08-01T01:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    const overviewDocs = res.docs.filter((d) => d.sourceType === "checkpoint-overview");
+    check("read fixture checkpoint order: exactly 1 checkpoint-overview doc survives dedupe", overviewDocs.length === 1, `got=${overviewDocs.length} docs=${JSON.stringify(overviewDocs.map((d) => d.sourceId))}`);
+    check(
+      "read fixture checkpoint order: surviving checkpoint-overview doc is checkpoint-3",
+      overviewDocs.length === 1 && overviewDocs[0].sourceId === "checkpoint-3",
+      `got=${JSON.stringify(overviewDocs.map((d) => d.sourceId))}`
+    );
+    check("read fixture checkpoint order: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-cp-view-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "View checkpoints fixture summary text exceeding forty characters";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    // A view named checkpoints (lacking the text columns the reader selects)
+    // is not the checkpoints table: it must be skipped quietly, not a failure.
+    setup.exec("CREATE VIEW checkpoints AS SELECT id AS session_id, 1 AS checkpoint_number FROM sessions");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-viewcp", summaryText, "2024-09-01T00:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    check(
+      "read fixture checkpoints-view: summary doc collected",
+      res.docs.some((d) => d.sourceType === "summary" && d.text === summaryText),
+      `got docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`
+    );
+    check("read fixture checkpoints-view: no failures (quiet skip for a view)", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+    check(
+      "read fixture checkpoints-view: no checkpoint- docs",
+      !res.docs.some((d) => d.sourceType.startsWith("checkpoint-")),
+      `got docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-checkpoints-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const SUMMARY = "Build stability session summary covering checkpoint search wiring";
+  const OVERVIEW = "Checkpoint overview describing the build stability fixture goal";
+  const TECH = "Technical details pinning chunk keys hashes titles and dates exactly";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-bt", SUMMARY, "2024-10-01T00:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-bt", 2, null, OVERVIEW, null, null, TECH, null, null, "2024-10-01T01:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const overrides = {
+    SESSION_SEARCH_SESSION_STORE_DB: dbPath,
+    SESSION_SEARCH_DATA_DB: join(tmpRoot, "no-data.db"),
+    SESSION_SEARCH_STATE_DIR: stateEmpty,
+    SESSION_SEARCH_INDEX_BIN: join(tmpRoot, "index.bin"),
+    SESSION_SEARCH_INDEX_META: join(tmpRoot, "index.meta.json"),
+    SESSION_SEARCH_INDEX_LOCK: join(tmpRoot, "index.lock"),
+    SESSION_SEARCH_MODEL_PATH: join(tmpRoot, "no-model.gguf"),
+  };
+  // Seed an index matching exactly what the builder derives from the store
+  // above (one <1500-char chunk per doc), so both builds take the
+  // nothing-changed fast path without embedding (the model file is missing).
+  const chunks = [
+    {
+      key: "sess-bt:summary:summary:0",
+      hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "summary",
+      date: "2024-10-01T00:00:00.000Z",
+      text: SUMMARY,
+    },
+    {
+      key: "sess-bt:checkpoint-overview:checkpoint-2:0",
+      hash: createHash("sha1").update(OVERVIEW, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "checkpoint-overview",
+      date: "2024-10-01T01:00:00.000Z",
+      text: OVERVIEW,
+    },
+    {
+      key: "sess-bt:checkpoint-technical:checkpoint-2:0",
+      hash: createHash("sha1").update(TECH, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "checkpoint-technical",
+      date: "2024-10-01T01:00:00.000Z",
+      text: TECH,
+    },
+  ];
+  try {
+    const snap = snapshotEnv(Object.keys(overrides));
+    try {
+      for (const k of Object.keys(overrides)) process.env[k] = overrides[k];
+      saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+    } finally {
+      restoreEnv(snap);
+    }
+    const spawnEnv = { ...process.env, ...overrides };
+    function runBuild() {
+      try {
+        return execFileSync(process.execPath, [join(extRoot, "scripts", "build-index.mjs")], {
+          cwd: extRoot,
+          env: spawnEnv,
+          encoding: "utf8",
+          timeout: 120000,
+        });
+      } catch (err) {
+        return `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`;
+      }
+    }
+    // Seeded chunks use exact keys/hashes/titles/dates the builder derives for this fixture, so two consecutive
+    // builds reporting nothing changed proves checkpoint derivation stability across consecutive builds
+    // (no periodic re-embed churn); the saveIndex write path is covered by the store tests above in this file.
+    const out1 = runBuild();
+    const out2 = runBuild();
+    check("build checkpoints: first build reports nothing changed", out1.includes("nothing changed"), out1);
+    check("build checkpoints: second build reports nothing changed", out2.includes("nothing changed"), out2);
+    check(
+      "build checkpoints: builds did not fail",
+      !out1.includes("build failed:") && !out2.includes("build failed:"),
+      `out1=${out1} out2=${out2}`
+    );
+  } finally {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
