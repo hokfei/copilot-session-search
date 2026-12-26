@@ -698,13 +698,53 @@ function restoreEnv(snap) {
     );
     check(
       "read fixture checkpoint fallbacks: no doc has 39-char overview text",
-      !res.docs.some((d) => d.text === "123456789012345678901234567890123456789")
+      !res.docs.some((d) => d.text === overview39)
     );
     check(
       "read fixture checkpoint fallbacks: ckpt4 40-char overview doc present",
-      res.docs.some((d) => d.text === "1234567890123456789012345678901234567890" && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-4")
+      res.docs.some((d) => d.text === overview40 && d.sourceType === "checkpoint-overview" && d.sourceId === "checkpoint-4")
     );
     check("read fixture checkpoint fallbacks: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-cp-order-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "Checkpoint order fixture session summary text exceeding forty chars";
+  const sharedOverview = "Shared checkpoint overview identical text for dedupe order 5A";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-ord", summaryText, "2024-08-01T00:00:00.000Z");
+    // Deliberately insert checkpoint 5 before checkpoint 3: only ORDER BY
+    // checkpoint_number makes ckpt3 the dedupe winner for the identical
+    // overview text; insertion/rowid order would keep ckpt5 instead.
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-ord", 5, null, sharedOverview, null, null, null, null, null, "2024-08-01T01:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-ord", 3, null, sharedOverview, null, null, null, null, null, "2024-08-01T01:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    const overviewDocs = res.docs.filter((d) => d.sourceType === "checkpoint-overview");
+    check("read fixture checkpoint order: exactly 1 checkpoint-overview doc survives dedupe", overviewDocs.length === 1, `got=${overviewDocs.length} docs=${JSON.stringify(overviewDocs.map((d) => d.sourceId))}`);
+    check(
+      "read fixture checkpoint order: surviving checkpoint-overview doc is checkpoint-3",
+      overviewDocs.length === 1 && overviewDocs[0].sourceId === "checkpoint-3",
+      `got=${JSON.stringify(overviewDocs.map((d) => d.sourceId))}`
+    );
+    check("read fixture checkpoint order: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
