@@ -125,7 +125,7 @@ async function main() {
   const eventsStateDir = resolveSourcePaths().stateDir;
   const eventsReadFailed = failures.some(
     (f) =>
-      f.reason.startsWith("unreadable:") &&
+      f.code === "unreadable" &&
       (f.source === eventsStateDir || f.source.endsWith("events.jsonl"))
   );
   assertSafeToPublish({
