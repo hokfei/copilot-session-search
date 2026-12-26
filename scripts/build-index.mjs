@@ -65,7 +65,7 @@ async function main() {
     console.log(`WARNING: partial index — ${failures.length} source problem(s):`);
     for (const f of failures) console.log(`WARNING:   ${f.source}: ${f.reason}`);
   }
-  if (!titleSourceAvailable) {
+  if (!titleSourceAvailable && docs.some((d) => d.origin === "data")) {
     console.log("WARNING: title source (data.db) unavailable — event chunks may carry placeholder titles");
   }
 

@@ -503,7 +503,7 @@ function restoreEnv(snap) {
     { key: "s1:user-message:m1:0", hash: "h2", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
     { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
@@ -517,7 +517,7 @@ function restoreEnv(snap) {
     { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
     { key: "s1:user-message:m1:0", hash: "h2", title: "Data title", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ]);
   check(
@@ -531,7 +531,7 @@ function restoreEnv(snap) {
     { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1", sourceType: "user-message", origin: "data" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Summary title", sessionId: "s1", sourceType: "summary" },
   ]);
   check(
     "restoreStoredTitles new key keeps placeholder when only other source stored",
@@ -541,10 +541,10 @@ function restoreEnv(snap) {
 }
 {
   const newChunks = [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Untitled session", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Untitled session", sessionId: "s1", sourceType: "summary" },
   ];
   const restored = restoreStoredTitles(newChunks, [
-    { key: "s1:summary:summary:0", hash: "h1", title: "Old summary title", sessionId: "s1", sourceType: "summary", origin: "store" },
+    { key: "s1:summary:summary:0", hash: "h1", title: "Old summary title", sessionId: "s1", sourceType: "summary" },
   ]);
   check(
     "restoreStoredTitles does not restore session-store chunks",
