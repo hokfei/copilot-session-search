@@ -118,7 +118,7 @@ future improvement 1 from the README."
 - "Suggested approach" is a starting point, not a specification. A simpler
   change that meets "Done when" is fine.
 
-### 2. Refresh titles when only the title changed
+### 1. Refresh titles when only the title changed
 
 **Problem.** `scripts/build-index.mjs` treats the index as unchanged when every
 chunk has the same key and text hash. If a session is only renamed, the build
