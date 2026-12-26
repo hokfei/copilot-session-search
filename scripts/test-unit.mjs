@@ -1038,6 +1038,137 @@ function restoreEnv(snap) {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
+// ---------------------------------------------------------------- build store-restore wiring: stored store title restored on outage republish (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-storerestore-"));
+  const stateDir = join(tmpRoot, "state");
+  const TURN_USER = "Store restore turn user message long enough to index";
+  const TURN_ASST = "Store restore turn assistant response long enough too";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const storeDb = new DatabaseSync(sessionStorePath);
+    try {
+      storeDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      storeDb
+        .prepare(
+          "INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run("sess-sr", 0, TURN_USER, TURN_ASST, "2024-12-02T00:00:00.000Z");
+    } finally {
+      storeDb.close();
+    }
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-sr:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-sr",
+        title: "Stored summary title",
+        sourceType: "user-message",
+        date: "2024-12-02T00:00:00.000Z",
+        text: TURN_USER,
+      },
+      {
+        key: "sess-sr:assistant-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_ASST, "utf8").digest("hex"),
+        sessionId: "sess-sr",
+        title: "Stored summary title",
+        sourceType: "assistant-message",
+        date: "2024-12-02T00:00:00.000Z",
+        text: TURN_ASST,
+      },
+      {
+        key: "sess-sr:user-message:turn-99:0",
+        hash: createHash("sha1").update("ghost seed text for republish trigger", "utf8").digest("hex"),
+        sessionId: "sess-sr",
+        title: "Ghost title",
+        sourceType: "user-message",
+        date: "2024-12-02T00:00:00.000Z",
+        text: "ghost seed text for republish trigger",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build storerestore: store outage republish embeds 0",
+      out.includes("reuse: 2, embed: 0") && out.includes("wrote index"),
+      `got=${JSON.stringify(out)}`
+    );
+    check(
+      "build storerestore: kept stored titles logged",
+      out.includes("kept stored titles for 2 chunk(s): title source unavailable"),
+      `got=${JSON.stringify(out)}`
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    check(
+      "build storerestore: published meta keeps stored store titles",
+      meta.chunks.length === 2 && meta.chunks.every((c) => c.title === "Stored summary title"),
+      `got=${JSON.stringify(meta.chunks.map((c) => c.title))}`
+    );
+    check(
+      "build storerestore: missing sessions table reported",
+      out.includes("missing table 'sessions'"),
+      `got=${JSON.stringify(out)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
 {
   check("partialWarningSuffix [] → empty", partialWarningSuffix([]) === "");
 }
