@@ -71,7 +71,10 @@ npm run build
 - If a build is killed mid-publish, delete `index.lock` to unblock the next
   run (stale locks also auto-clear after 2h).
 - Indexing is incremental: unchanged chunks reuse their stored vectors, and if
-  nothing changed no files are written.
+  nothing changed no files are written. A title-only change (a rename) still
+  republishes with no re-embedding. If the title source (`data.db`) is
+  unavailable, stored titles are kept rather than replaced with a placeholder,
+  and the build says so; renames apply once the source is readable again.
 - For an hourly refresh: `npm run schedule` registers an OS scheduled task
   (Windows Task Scheduler, or prints a cron line elsewhere) that runs
   `scripts/daily-reindex.mjs`. A `last-run.txt` hour stamp guarantees it

@@ -3,7 +3,7 @@ import { extRoot, modelName } from "../lib/paths.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { chunkText, chunkKey, sha1 } from "../lib/chunk.mjs";
 import { embedDocuments, disposeEmbedder } from "../lib/embed.mjs";
-import { loadIndex, saveIndex, assertSafeToPublish, modelFileIdentity, resolveIndexPaths, shouldFullReembed, chunksUnchanged, sweepStaleTempFiles, formatDoneLine, partialWarningSuffix } from "../lib/store.mjs";
+import { loadIndex, saveIndex, assertSafeToPublish, modelFileIdentity, resolveIndexPaths, shouldFullReembed, chunksUnchanged, restoreStoredTitles, sweepStaleTempFiles, formatDoneLine, partialWarningSuffix } from "../lib/store.mjs";
 
 function buildChunks(docs) {
   const chunks = [];
@@ -27,7 +27,7 @@ function buildChunks(docs) {
 async function main() {
   process.chdir(extRoot);
   sweepStaleTempFiles();
-  const { docs, failures } = readAllDocsWithFailures();
+  const { docs, failures, titleSourceAvailable } = readAllDocsWithFailures();
   console.log(`sources: ${docs.length} documents`);
   const chunks = buildChunks(docs);
   console.log(`chunks: ${chunks.length}`);
@@ -70,18 +70,16 @@ async function main() {
     old.chunks.forEach((c, i) => {
       oldByKey.set(c.key, {
         hash: c.hash,
-        title: c.title,
         vector: old.vectors.slice(i * old.dims, (i + 1) * old.dims),
       });
     });
-    // A missing/failed title source stamps the "Untitled session" placeholder
-    // on events docs. Never let that overwrite a real indexed title: the
-    // title comparison would republish, and the placeholder would stick in
-    // results until the source reads cleanly again (then titles differ anew).
-    for (const c of chunks) {
-      const prev = oldByKey.get(c.key);
-      if (prev && c.title === "Untitled session" && prev.title && prev.title !== "Untitled session") {
-        c.title = prev.title;
+    // When the title source (data.db) is unavailable, events docs carry the
+    // placeholder title. Keep stored titles instead of republishing
+    // placeholders over them; renames apply again once the source reads.
+    if (!titleSourceAvailable) {
+      const kept = restoreStoredTitles(chunks, old.chunks);
+      if (kept > 0) {
+        console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
     }
   }

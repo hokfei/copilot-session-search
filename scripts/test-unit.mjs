@@ -1,5 +1,5 @@
 import { searchVectors } from "../lib/search.mjs";
-import { saveIndex, loadIndex, assertSafeToPublish, modelFileIdentity, shouldFullReembed, chunksUnchanged, partialWarningSuffix, formatDoneLine, sweepStaleTempFiles } from "../lib/store.mjs";
+import { saveIndex, loadIndex, assertSafeToPublish, modelFileIdentity, shouldFullReembed, chunksUnchanged, restoreStoredTitles, partialWarningSuffix, formatDoneLine, sweepStaleTempFiles } from "../lib/store.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { extRoot, indexBinPath, indexMetaPath, modelName } from "../lib/paths.mjs";
 import {
@@ -411,6 +411,80 @@ function restoreEnv(snap) {
     ) === true
   );
 }
+// ---------------------------------------------------------------- restoreStoredTitles
+{
+  const newChunks = [
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
+    { key: "s1:assistant-message:m2:0", hash: "h2", title: "Stored title", sessionId: "s1" },
+    { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
+  ]);
+  check(
+    "restoreStoredTitles new chunk inherits session title",
+    restored === 1 && newChunks[0].title === "Stored title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:x:1", hash: "hx", title: "Brand new title", sessionId: "s1" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
+    { key: "s1:assistant-message:m2:0", hash: "h2", title: "Stored title", sessionId: "s1" },
+    { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
+  ]);
+  check(
+    "restoreStoredTitles leaves real titles unchanged",
+    restored === 0 && newChunks[0].title === "Brand new title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s3:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s3" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
+    { key: "s1:assistant-message:m2:0", hash: "h2", title: "Stored title", sessionId: "s1" },
+    { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
+  ]);
+  check(
+    "restoreStoredTitles no stored title for session keeps placeholder",
+    restored === 0 && newChunks[0].title === "Untitled session",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s1" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:a:0", hash: "h", title: "Untitled session", sessionId: "s1" },
+  ]);
+  check(
+    "restoreStoredTitles ignores placeholder stored titles",
+    restored === 0 && newChunks[0].title === "Untitled session",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s2:user-message:mNEW:0", hash: "hx", title: "Untitled session", sessionId: "s2" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Stored title", sessionId: "s1" },
+    { key: "s1:assistant-message:m2:0", hash: "h2", title: "Stored title", sessionId: "s1" },
+    { key: "s2:user-message:m9:0", hash: "h3", title: "Other session title", sessionId: "s2" },
+  ]);
+  check(
+    "restoreStoredTitles per-session isolation",
+    restored === 1 && newChunks[0].title === "Other session title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
 // ---------------------------------------------------------------- build wiring: title refresh (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-wiring-"));
@@ -521,6 +595,11 @@ function restoreEnv(snap) {
       metaAfterRenameTitle === "Wiring renamed title",
       `got=${JSON.stringify(metaAfterRenameTitle)} out=${JSON.stringify(out)}`
     );
+    check(
+      "build wiring: rename build did not fail",
+      !out.includes("build failed:"),
+      `got=${JSON.stringify(out)}`
+    );
 
     // Step 3: title source outage must not overwrite stored titles.
     unlinkSync(dataDbPath);
@@ -535,6 +614,29 @@ function restoreEnv(snap) {
       "build wiring: meta title preserved when data.db missing",
       metaAfterOutageTitle === "Wiring renamed title",
       `got=${JSON.stringify(metaAfterOutageTitle)} out=${JSON.stringify(out)}`
+    );
+    check(
+      "build wiring: outage build logs kept stored titles",
+      out.includes("kept stored titles for 1 chunk(s): title source unavailable"),
+      `got=${JSON.stringify(out)}`
+    );
+
+    // Step 4: title source readable but session genuinely absent — the
+    // placeholder is legitimate and must publish (no stored-title restore).
+    const readableDb = new DatabaseSync(dataDbPath);
+    try {
+      readableDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      readableDb.close();
+    }
+    out = runBuild();
+    const metaAfterReadableTitle = JSON.parse(readFileSync(indexMeta, "utf8")).chunks[0].title;
+    check(
+      "build wiring: readable title source republishes placeholder title",
+      metaAfterReadableTitle === "Untitled session" && out.includes("wrote index"),
+      `got title=${JSON.stringify(metaAfterReadableTitle)} out=${JSON.stringify(out)}`
     );
   } finally {
     restoreEnv(snap);
