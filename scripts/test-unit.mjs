@@ -2495,6 +2495,7 @@ function restoreEnv(snap) {
     check("read fixture events: collects 2 docs", res.docs.length === 2, `got=${res.docs.length}`);
     check("read fixture events: user doc present", res.docs.some((d) => d.text === userText));
     check("read fixture events: assistant doc present", res.docs.some((d) => d.text === asstText));
+    check("read fixture events: docs carry data origin", res.docs.length > 0 && res.docs.every((d) => d.origin === "data"), `got=${JSON.stringify(res.docs.map((d) => d.origin))}`);
     check("read fixture events: 1 malformed failure", res.failures.length === 1, `got=${JSON.stringify(res.failures)}`);
     check(
       "read fixture events: badLines entry has source+reason",
@@ -2607,9 +2608,9 @@ function restoreEnv(snap) {
       res.docs.some((d) => d.text === turnAsst && d.sourceType === "assistant-message" && d.sourceId === "turn-0")
     );
     check("read fixture db: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
-    check("read fixture db: storeTitleSourceAvailable true", res.storeTitleSourceAvailable === true, `got=${JSON.stringify(res.storeTitleSourceAvailable)}`);
+    check("read fixture db: docs carry no origin", res.docs.length > 0 && res.docs.every((d) => d.origin === undefined), `got=${JSON.stringify(res.docs.map((d) => d.origin))}`);
     check("read fixture db: sessionsReadable true", res.sessionsReadable === true, `got=${JSON.stringify(res.sessionsReadable)}`);
-    check("read fixture db: turnsReadable true", res.turnsReadable === true, `got=${JSON.stringify(res.turnsReadable)}`);
+    check("read fixture db: sessionsReadable true", res.sessionsReadable === true, `got=${JSON.stringify(res.sessionsReadable)}`);
     check("read fixture db: checkpointsReadable true", res.checkpointsReadable === true, `got=${JSON.stringify(res.checkpointsReadable)}`);
     check("read fixture db: sessionsReadFailed false", res.sessionsReadFailed === false, `got=${JSON.stringify(res.sessionsReadFailed)}`);
     check("read fixture db: turnsReadFailed false", res.turnsReadFailed === false, `got=${JSON.stringify(res.turnsReadFailed)}`);
@@ -3109,7 +3110,7 @@ function restoreEnv(snap) {
         res.failures[0].reason === "missing table 'sessions'",
       `got=${JSON.stringify(res.failures)}`
     );
-    check("read fixture turns-no-sessions: storeTitleSourceAvailable false", res.storeTitleSourceAvailable === false, `got=${JSON.stringify(res.storeTitleSourceAvailable)}`);
+    check("read fixture turns-no-sessions: sessionsReadable false", res.sessionsReadable === false, `got=${JSON.stringify(res.sessionsReadable)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
@@ -3301,7 +3302,7 @@ function restoreEnv(snap) {
       threw = err;
     }
     check("read fixture store-view: does not throw", threw === null, threw ? threw.message : "");
-    check("read fixture store-view: storeTitleSourceAvailable false", res !== null && res.storeTitleSourceAvailable === false, `got=${JSON.stringify(res && res.storeTitleSourceAvailable)}`);
+    check("read fixture store-view: sessionsReadable false", res !== null && res.sessionsReadable === false, `got=${JSON.stringify(res && res.sessionsReadable)}`);
     check("read fixture store-view: sessions unreadable failure recorded", res !== null && res.failures.some((f) => f.source === dbPath && f.reason.startsWith("sessions unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
     check("read fixture store-view: sessionsReadFailed true", res !== null && res.sessionsReadFailed === true, `got=${JSON.stringify(res && res.sessionsReadFailed)}`);
     check(
@@ -3343,7 +3344,6 @@ function restoreEnv(snap) {
     check("read fixture turns-view: does not throw", threw === null, threw ? threw.message : "");
     check("read fixture turns-view: storeReadable false", res !== null && res.storeReadable === false, `got=${JSON.stringify(res && res.storeReadable)}`);
     check("read fixture turns-view: sessionsReadable true", res !== null && res.sessionsReadable === true, `got=${JSON.stringify(res && res.sessionsReadable)}`);
-    check("read fixture turns-view: turnsReadable false", res !== null && res.turnsReadable === false, `got=${JSON.stringify(res && res.turnsReadable)}`);
     check("read fixture turns-view: turnsReadFailed true", res !== null && res.turnsReadFailed === true, `got=${JSON.stringify(res && res.turnsReadFailed)}`);
     check("read fixture turns-view: sessionsReadFailed false", res !== null && res.sessionsReadFailed === false, `got=${JSON.stringify(res && res.sessionsReadFailed)}`);
     check("read fixture turns-view: checkpointsReadable true", res !== null && res.checkpointsReadable === true, `got=${JSON.stringify(res && res.checkpointsReadable)}`);
@@ -3353,6 +3353,33 @@ function restoreEnv(snap) {
       res !== null && res.docs.some((d) => d.sourceType === "summary" && d.text === SUMMARY),
       `got=${JSON.stringify(res && res.docs)}`
     );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-garbagestore-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  writeFileSync(dbPath, "this is not a sqlite database");
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    let res = null;
+    let threw = null;
+    try {
+      res = readAllDocsWithFailures();
+    } catch (err) {
+      threw = err;
+    }
+    check("read fixture garbage-store: does not throw", threw === null, threw ? threw.message : "");
+    check("read fixture garbage-store: sessionsReadFailed true", res !== null && res.sessionsReadFailed === true, `got=${JSON.stringify(res && res.sessionsReadFailed)} failures=${JSON.stringify(res && res.failures)}`);
+    check("read fixture garbage-store: no missing-table misclassification", res !== null && !res.failures.some((f) => f.reason === "missing table 'sessions'"), `got=${JSON.stringify(res && res.failures.map((f) => f.reason))}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}

@@ -74,10 +74,8 @@ npm run build
   nothing changed no files are written. A title-only change (a rename) still
   republishes with no re-embedding. If a title source (`data.db`, or the
   session store's `sessions` table) is unavailable, stored titles are kept
-  rather than replaced with a placeholder (unless the embedding model
-  changed or the index was rebuilt, which forces a full rebuild anyway), and
-  the build says so when it kept titles; renames apply once the source is
-  readable again. Session-store chunks (summaries, turns, checkpoints) are
+  rather than replaced with a placeholder, and the build says so when it
+  kept titles; renames apply once the source is readable again. Session-store chunks (summaries, turns, checkpoints) are
   likewise kept in the index while the session-store table they came from
   cannot be read, and the build says so; a deleted store file lets the index
   converge to the remaining sources instead. A readable source with no row
