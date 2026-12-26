@@ -862,6 +862,150 @@ function restoreEnv(snap) {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
+// ---------------------------------------------------------------- build restore-publish wiring: stored title restored on outage republish (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-restorepublish-"));
+  const stateDir = join(tmpRoot, "state");
+  const sessionDir = join(stateDir, "sess-rp");
+  const SUMMARY = "Restore publish summary text describing the session work";
+  const EVT = "Restore publish events message long enough to be indexed";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        type: "user.message",
+        id: "e1",
+        data: { content: EVT, messageId: "m1" },
+      }) + "\n",
+      "utf8"
+    );
+    const storeDb = new DatabaseSync(sessionStorePath);
+    try {
+      storeDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      storeDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      storeDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-rp", SUMMARY, "2024-12-01T00:00:00.000Z");
+    } finally {
+      storeDb.close();
+    }
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      setupDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-rp", "Restore publish title", "2024-12-01T00:00:00.000Z");
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-rp:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-rp",
+        title: "Untitled session",
+        sourceType: "summary",
+        date: "2024-12-01T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-rp:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-rp",
+        title: "Restore publish title",
+        sourceType: "user-message",
+        date: "2024-12-01T00:00:00.000Z",
+        text: EVT,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    unlinkSync(dataDbPath);
+    const out = runBuild();
+    check(
+      "build restorepublish: outage build logs title source unavailable",
+      out.includes("WARNING: title source (data.db) unavailable"),
+      `got=${JSON.stringify(out)}`
+    );
+    check(
+      "build restorepublish: outage republish embeds 0",
+      out.includes("reuse: 2, embed: 0") && out.includes("wrote index"),
+      `got=${JSON.stringify(out)}`
+    );
+    check(
+      "build restorepublish: kept stored titles logged once",
+      out.includes("kept stored titles for 1 chunk(s): title source unavailable"),
+      `got=${JSON.stringify(out)}`
+    );
+    const metaChunks = JSON.parse(readFileSync(indexMeta, "utf8")).chunks;
+    const summaryTitle = metaChunks.find((c) => c.key === "sess-rp:summary:summary:0")?.title;
+    const userMessageTitle = metaChunks.find((c) => c.key === "sess-rp:user-message:m1:0")?.title;
+    check(
+      "build restorepublish: published meta keeps restored events title",
+      userMessageTitle === "Restore publish title",
+      `got=${JSON.stringify(userMessageTitle)}`
+    );
+    check(
+      "build restorepublish: published meta has derived summary title",
+      summaryTitle === SUMMARY,
+      `got=${JSON.stringify(summaryTitle)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
 {
   check("partialWarningSuffix [] → empty", partialWarningSuffix([]) === "");
 }
