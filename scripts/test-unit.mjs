@@ -552,6 +552,32 @@ function restoreEnv(snap) {
     `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
   );
 }
+{
+  const newChunks = [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Untitled session", date: "2025-06-06T00:00:00.000Z", sessionId: "s1", sourceType: "user-message", origin: "data" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:user-message:m1:0", hash: "h1", title: "Data title", date: "2024-01-01T00:00:00.000Z", sessionId: "s1", sourceType: "user-message", origin: "data" },
+  ]);
+  check(
+    "restoreStoredTitles restores stored date alongside title",
+    restored === 1 && newChunks[0].title === "Data title" && newChunks[0].date === "2024-01-01T00:00:00.000Z",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)} date=${JSON.stringify(newChunks[0].date)}`
+  );
+}
+{
+  const newChunks = [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Untitled session", date: "2024-01-03T00:00:00.000Z", sessionId: "s1", sourceType: "summary" },
+  ];
+  const restored = restoreStoredTitles(newChunks, [
+    { key: "s1:summary:summary:0", hash: "h1", title: "Old summary title", date: "2024-01-03T00:00:00.000Z", sessionId: "s1", sourceType: "summary" },
+  ], { restoreStoreTitles: true });
+  check(
+    "restoreStoredTitles restores store chunks when summary source unavailable",
+    restored === 1 && newChunks[0].title === "Old summary title",
+    `got restored=${JSON.stringify(restored)} title=${JSON.stringify(newChunks[0].title)}`
+  );
+}
 // ---------------------------------------------------------------- build wiring: title refresh (spawned builder, temp sources/index)
 {
   const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-wiring-"));
@@ -985,16 +1011,22 @@ function restoreEnv(snap) {
     );
     check(
       "build restorepublish: kept stored titles logged once",
-      out.includes("kept stored titles for 1 chunk(s): title source unavailable"),
+      out.split("kept stored titles for").length - 1 === 1,
       `got=${JSON.stringify(out)}`
     );
     const metaChunks = JSON.parse(readFileSync(indexMeta, "utf8")).chunks;
     const summaryTitle = metaChunks.find((c) => c.key === "sess-rp:summary:summary:0")?.title;
     const userMessageTitle = metaChunks.find((c) => c.key === "sess-rp:user-message:m1:0")?.title;
+    const userMessageDate = metaChunks.find((c) => c.key === "sess-rp:user-message:m1:0")?.date;
     check(
       "build restorepublish: published meta keeps restored events title",
       userMessageTitle === "Restore publish title",
       `got=${JSON.stringify(userMessageTitle)}`
+    );
+    check(
+      "build restorepublish: published meta keeps stored events date",
+      userMessageDate === "2024-12-01T00:00:00.000Z",
+      `got=${JSON.stringify(userMessageDate)}`
     );
     check(
       "build restorepublish: published meta has derived summary title",
@@ -1197,6 +1229,7 @@ function restoreEnv(snap) {
       res.docs.some((d) => d.text === turnAsst && d.sourceType === "assistant-message" && d.sourceId === "turn-0")
     );
     check("read fixture db: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+    check("read fixture db: storeTitleSourceAvailable true", res.storeTitleSourceAvailable === true, `got=${JSON.stringify(res.storeTitleSourceAvailable)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
@@ -1693,6 +1726,7 @@ function restoreEnv(snap) {
         res.failures[0].reason === "missing table 'sessions'",
       `got=${JSON.stringify(res.failures)}`
     );
+    check("read fixture turns-no-sessions: storeTitleSourceAvailable false", res.storeTitleSourceAvailable === false, `got=${JSON.stringify(res.storeTitleSourceAvailable)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}

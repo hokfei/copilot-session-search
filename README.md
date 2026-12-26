@@ -74,7 +74,8 @@ npm run build
   nothing changed no files are written. A title-only change (a rename) still
   republishes with no re-embedding. If the title source (`data.db`) is
   unavailable, stored titles are kept rather than replaced with a placeholder
-  (unless the embedding model changed, which forces a full rebuild anyway),
+  (unless the embedding model changed or the index was rebuilt, which forces
+  a full rebuild anyway),
   and the build says so; renames apply once the source is readable again.
 - For an hourly refresh: `npm run schedule` registers an OS scheduled task
   (Windows Task Scheduler, or prints a cron line elsewhere) that runs

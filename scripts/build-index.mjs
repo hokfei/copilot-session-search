@@ -28,7 +28,7 @@ function buildChunks(docs) {
 async function main() {
   process.chdir(extRoot);
   sweepStaleTempFiles();
-  const { docs, failures, titleSourceAvailable } = readAllDocsWithFailures();
+  const { docs, failures, titleSourceAvailable, storeTitleSourceAvailable } = readAllDocsWithFailures();
   console.log(`sources: ${docs.length} documents`);
   const chunks = buildChunks(docs);
   console.log(`chunks: ${chunks.length}`);
@@ -80,8 +80,11 @@ async function main() {
     // When the title source (data.db) is unavailable, events docs carry the
     // placeholder title. Keep stored titles instead of republishing
     // placeholders over them; renames apply again once the source reads.
-    if (!titleSourceAvailable) {
-      const kept = restoreStoredTitles(chunks, old.chunks);
+    if (!titleSourceAvailable || !storeTitleSourceAvailable) {
+      const kept = restoreStoredTitles(chunks, old.chunks, {
+        restoreDataTitles: !titleSourceAvailable,
+        restoreStoreTitles: !storeTitleSourceAvailable,
+      });
       if (kept > 0) {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
