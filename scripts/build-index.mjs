@@ -28,7 +28,7 @@ function buildChunks(docs) {
 async function main() {
   process.chdir(extRoot);
   sweepStaleTempFiles();
-  const { docs, failures, titleSourceAvailable, storeTitleSourceAvailable, storeDbAbsent } = readAllDocsWithFailures();
+  const { docs, failures, titleSourceAvailable, storeReadable, storeDbAbsent } = readAllDocsWithFailures();
   console.log(`sources: ${docs.length} documents`);
   const chunks = buildChunks(docs);
   console.log(`chunks: ${chunks.length}`);
@@ -66,10 +66,10 @@ async function main() {
     // When a title source is unavailable, docs from it carry the placeholder
     // title. Keep stored titles instead of republishing placeholders over
     // them; renames apply again once the source reads.
-    if (!titleSourceAvailable || !storeTitleSourceAvailable) {
+    if (!titleSourceAvailable || !storeReadable) {
       const kept = restoreStoredTitles(chunks, old.chunks, {
         restoreDataTitles: !titleSourceAvailable,
-        restoreStoreTitles: !storeTitleSourceAvailable && !storeDbAbsent,
+        restoreStoreTitles: !storeReadable && !storeDbAbsent,
       });
       if (kept > 0) {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
@@ -79,7 +79,7 @@ async function main() {
     // unreadable, or missing/unreadable sessions table for summaries).
     // Carry stored session-store chunks forward instead of publishing an
     // index without them; they return naturally once the store reads again.
-    if (!storeTitleSourceAvailable && !storeDbAbsent) {
+    if (!storeReadable && !storeDbAbsent) {
       const present = new Set(chunks.map((c) => c.key));
       let carried = 0;
       for (const oc of old.chunks) {
@@ -97,7 +97,8 @@ async function main() {
       }
     }
     const presentKeys = new Set(chunks.map((c) => c.key));
-    nothingDropped = old.chunks.every((oc) => presentKeys.has(oc.key));
+    nothingDropped =
+      old.chunks.length > 0 && old.chunks.every((oc) => presentKeys.has(oc.key));
   }
 
   assertSafeToPublish({
