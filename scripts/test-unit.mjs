@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 process.chdir(extRoot);
 
@@ -747,6 +748,137 @@ function restoreEnv(snap) {
     check("read fixture checkpoint order: no failures", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
   } finally {
     restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-read-cp-view-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const summaryText = "View checkpoints fixture summary text exceeding forty characters";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    // A view named checkpoints (lacking the text columns the reader selects)
+    // is not the checkpoints table: it must be skipped quietly, not a failure.
+    setup.exec("CREATE VIEW checkpoints AS SELECT id AS session_id, 1 AS checkpoint_number FROM sessions");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-viewcp", summaryText, "2024-09-01T00:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const snap = snapshotEnv(["SESSION_SEARCH_SESSION_STORE_DB", "SESSION_SEARCH_DATA_DB", "SESSION_SEARCH_STATE_DIR"]);
+  process.env.SESSION_SEARCH_SESSION_STORE_DB = dbPath;
+  process.env.SESSION_SEARCH_DATA_DB = join(tmpRoot, "no-data.db");
+  process.env.SESSION_SEARCH_STATE_DIR = stateEmpty;
+  try {
+    const res = readAllDocsWithFailures();
+    check(
+      "read fixture checkpoints-view: summary doc collected",
+      res.docs.some((d) => d.sourceType === "summary" && d.text === summaryText),
+      `got docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`
+    );
+    check("read fixture checkpoints-view: no failures (quiet skip for a view)", res.failures.length === 0, `got=${JSON.stringify(res.failures)}`);
+    check(
+      "read fixture checkpoints-view: no checkpoint- docs",
+      !res.docs.some((d) => d.sourceType.startsWith("checkpoint-")),
+      `got docs=${JSON.stringify(res.docs.map((d) => d.sourceType))}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-checkpoints-"));
+  const dbPath = join(tmpRoot, "store.db");
+  const stateEmpty = join(tmpRoot, "state-empty");
+  mkdirSync(stateEmpty, { recursive: true });
+  const SUMMARY = "Build stability session summary covering checkpoint search wiring";
+  const OVERVIEW = "Checkpoint overview describing the build stability fixture goal";
+  const TECH = "Technical details pinning chunk keys hashes titles and dates exactly";
+  const setup = new DatabaseSync(dbPath);
+  try {
+    setup.exec("CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)");
+    setup.exec("CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)");
+    setup.exec("CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, history TEXT, work_done TEXT, technical_details TEXT, important_files TEXT, next_steps TEXT, created_at TEXT)");
+    setup.prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)").run("sess-bt", SUMMARY, "2024-10-01T00:00:00.000Z");
+    setup.prepare("INSERT INTO checkpoints (session_id, checkpoint_number, title, overview, history, work_done, technical_details, important_files, next_steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("sess-bt", 2, null, OVERVIEW, null, null, TECH, null, null, "2024-10-01T01:00:00.000Z");
+  } finally {
+    setup.close();
+  }
+  const overrides = {
+    SESSION_SEARCH_SESSION_STORE_DB: dbPath,
+    SESSION_SEARCH_DATA_DB: join(tmpRoot, "no-data.db"),
+    SESSION_SEARCH_STATE_DIR: stateEmpty,
+    SESSION_SEARCH_INDEX_BIN: join(tmpRoot, "index.bin"),
+    SESSION_SEARCH_INDEX_META: join(tmpRoot, "index.meta.json"),
+    SESSION_SEARCH_INDEX_LOCK: join(tmpRoot, "index.lock"),
+    SESSION_SEARCH_MODEL_PATH: join(tmpRoot, "no-model.gguf"),
+  };
+  // Seed an index matching exactly what the builder derives from the store
+  // above (one <1500-char chunk per doc), so both builds take the
+  // nothing-changed fast path without embedding (the model file is missing).
+  const chunks = [
+    {
+      key: "sess-bt:summary:summary:0",
+      hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "summary",
+      date: "2024-10-01T00:00:00.000Z",
+      text: SUMMARY,
+    },
+    {
+      key: "sess-bt:checkpoint-overview:checkpoint-2:0",
+      hash: createHash("sha1").update(OVERVIEW, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "checkpoint-overview",
+      date: "2024-10-01T01:00:00.000Z",
+      text: OVERVIEW,
+    },
+    {
+      key: "sess-bt:checkpoint-technical:checkpoint-2:0",
+      hash: createHash("sha1").update(TECH, "utf8").digest("hex"),
+      sessionId: "sess-bt",
+      title: SUMMARY,
+      sourceType: "checkpoint-technical",
+      date: "2024-10-01T01:00:00.000Z",
+      text: TECH,
+    },
+  ];
+  try {
+    const snap = snapshotEnv(Object.keys(overrides));
+    try {
+      for (const k of Object.keys(overrides)) process.env[k] = overrides[k];
+      saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+    } finally {
+      restoreEnv(snap);
+    }
+    const spawnEnv = { ...process.env, ...overrides };
+    function runBuild() {
+      try {
+        return execFileSync(process.execPath, [join(extRoot, "scripts", "build-index.mjs")], {
+          cwd: extRoot,
+          env: spawnEnv,
+          encoding: "utf8",
+        });
+      } catch (err) {
+        return `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`;
+      }
+    }
+    const out1 = runBuild();
+    const out2 = runBuild();
+    check("build checkpoints: first build reports nothing changed", out1.includes("nothing changed"), out1);
+    check("build checkpoints: second build reports nothing changed", out2.includes("nothing changed"), out2);
+    check(
+      "build checkpoints: builds did not fail",
+      !out1.includes("build failed:") && !out2.includes("build failed:"),
+      `out1=${out1} out2=${out2}`
+    );
+  } finally {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
