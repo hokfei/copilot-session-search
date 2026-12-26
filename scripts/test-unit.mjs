@@ -864,6 +864,7 @@ function restoreEnv(snap) {
           cwd: extRoot,
           env: spawnEnv,
           encoding: "utf8",
+          timeout: 120000,
         });
       } catch (err) {
         return `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`;
@@ -874,6 +875,7 @@ function restoreEnv(snap) {
     // the saveIndex write path is covered by the store tests and the stacked branch's wiring fixture.
     const out1 = runBuild();
     const out2 = runBuild();
+    check("build checkpoints: first build reports nothing changed", out1.includes("nothing changed"), out1);
     check("build checkpoints: second build reports nothing changed", out2.includes("nothing changed"), out2);
     check(
       "build checkpoints: builds did not fail",
