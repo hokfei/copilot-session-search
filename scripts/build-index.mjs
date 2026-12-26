@@ -28,7 +28,16 @@ function buildChunks(docs) {
 async function main() {
   process.chdir(extRoot);
   sweepStaleTempFiles();
-  const { docs, failures, titleSourceAvailable, storeReadable, storeDbAbsent } = readAllDocsWithFailures();
+  const {
+    docs,
+    failures,
+    titleSourceAvailable,
+    sessionsReadable,
+    turnsReadable,
+    checkpointsReadable,
+    storeReadable,
+    storeDbAbsent,
+  } = readAllDocsWithFailures();
   console.log(`sources: ${docs.length} documents`);
   const chunks = buildChunks(docs);
   console.log(`chunks: ${chunks.length}`);
@@ -69,21 +78,29 @@ async function main() {
     if (!titleSourceAvailable || !storeReadable) {
       const kept = restoreStoredTitles(chunks, old.chunks, {
         restoreDataTitles: !titleSourceAvailable,
-        restoreStoreTitles: !storeReadable && !storeDbAbsent,
+        restoreStoreTitles: !sessionsReadable && !storeDbAbsent,
       });
       if (kept > 0) {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
     }
-    // Session-store docs vanish when the store cannot be read (present but
-    // unreadable, or missing/unreadable sessions table for summaries).
-    // Carry stored session-store chunks forward instead of publishing an
-    // index without them; they return naturally once the store reads again.
+    // Session-store docs vanish when their table cannot be read. Carry
+    // stored chunks forward per failed table only (summaries<-sessions,
+    // turns<-turns, checkpoint-*<-checkpoints) instead of publishing an
+    // index without them; content from tables that read fine still drops
+    // when it was deleted. They return naturally once the store reads again.
     if (!storeReadable && !storeDbAbsent) {
       const present = new Set(chunks.map((c) => c.key));
       let carried = 0;
       for (const oc of old.chunks) {
-        if (oc.origin !== DATA_ORIGIN && !present.has(oc.key)) {
+        if (present.has(oc.key)) continue;
+        const carry =
+          (!sessionsReadable && oc.sourceType === "summary") ||
+          (!turnsReadable &&
+            oc.origin !== DATA_ORIGIN &&
+            (oc.sourceType === "user-message" || oc.sourceType === "assistant-message")) ||
+          (!checkpointsReadable && oc.sourceType.startsWith("checkpoint-"));
+        if (carry) {
           chunks.push({ ...oc });
           carried++;
         }
