@@ -310,7 +310,7 @@ function restoreEnv(snap) {
     "chunksUnchanged title-only change => false",
     chunksUnchanged(oldChunks, [
       { key: "s1:user-message:m1:0", hash: "aaa111", title: "Alpha renamed", date: "2024-01-01T00:00:00.000Z" },
-      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha title", date: "2024-01-01T00:00:00.000Z" },
+      { key: "s1:assistant-message:m2:0", hash: "bbb222", title: "Alpha renamed", date: "2024-01-01T00:00:00.000Z" },
       { key: "s2:summary:summary:0", hash: "ccc333", title: "Beta summary title here", date: "2024-02-02T00:00:00.000Z" },
     ]) === false
   );
@@ -410,6 +410,136 @@ function restoreEnv(snap) {
       [{ key: "k", hash: "h" }]
     ) === true
   );
+}
+// ---------------------------------------------------------------- build wiring: title refresh (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-wiring-"));
+  const stateDir = join(tmpRoot, "state");
+  const sessionDir = join(stateDir, "sess-wire");
+  const TEXT = "Wiring fixture user message long enough to be indexed";
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: join(tmpRoot, "no-store.db"),
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        type: "user.message",
+        id: "e1",
+        data: { content: TEXT, messageId: "m1" },
+      }) + "\n",
+      "utf8"
+    );
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      setupDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-wire", "Wiring original title", "2024-09-01T00:00:00.000Z");
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunk = {
+      key: "sess-wire:user-message:m1:0",
+      hash: createHash("sha1").update(TEXT, "utf8").digest("hex"),
+      sessionId: "sess-wire",
+      title: "Wiring original title",
+      sourceType: "user-message",
+      date: "2024-09-01T00:00:00.000Z",
+      text: TEXT,
+    };
+    saveIndex([[1, 0, 0, 0]], [chunk], 4, { name: "no-model.gguf" });
+
+    // Step 1: seeded index matches sources, builder is a no-op (sanity).
+    let out = runBuild();
+    check(
+      "build wiring: seeded index reports nothing changed",
+      out.includes("nothing changed"),
+      `got=${JSON.stringify(out)}`
+    );
+
+    // Step 2: title-only rename in data.db propagates without embedding.
+    const renameDb = new DatabaseSync(dataDbPath);
+    try {
+      renameDb
+        .prepare("UPDATE sessions SET title = ? WHERE id = ?")
+        .run("Wiring renamed title", "sess-wire");
+    } finally {
+      renameDb.close();
+    }
+    out = runBuild();
+    check(
+      "build wiring: title-only rename reports embed 0",
+      out.includes("reuse: 1, embed: 0"),
+      `got=${JSON.stringify(out)}`
+    );
+    const metaAfterRenameTitle = JSON.parse(readFileSync(indexMeta, "utf8")).chunks[0].title;
+    check(
+      "build wiring: meta shows renamed title",
+      metaAfterRenameTitle === "Wiring renamed title",
+      `got=${JSON.stringify(metaAfterRenameTitle)} out=${JSON.stringify(out)}`
+    );
+
+    // Step 3: title source outage must not overwrite stored titles.
+    unlinkSync(dataDbPath);
+    out = runBuild();
+    check(
+      "build wiring: missing title source leaves index untouched",
+      out.includes("nothing changed"),
+      `got=${JSON.stringify(out)}`
+    );
+    const metaAfterOutageTitle = JSON.parse(readFileSync(indexMeta, "utf8")).chunks[0].title;
+    check(
+      "build wiring: meta title preserved when data.db missing",
+      metaAfterOutageTitle === "Wiring renamed title",
+      `got=${JSON.stringify(metaAfterOutageTitle)} out=${JSON.stringify(out)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
 }
 {
   check("partialWarningSuffix [] → empty", partialWarningSuffix([]) === "");

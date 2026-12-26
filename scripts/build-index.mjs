@@ -70,9 +70,20 @@ async function main() {
     old.chunks.forEach((c, i) => {
       oldByKey.set(c.key, {
         hash: c.hash,
+        title: c.title,
         vector: old.vectors.slice(i * old.dims, (i + 1) * old.dims),
       });
     });
+    // A missing/failed title source stamps the "Untitled session" placeholder
+    // on events docs. Never let that overwrite a real indexed title: the
+    // title comparison would republish, and the placeholder would stick in
+    // results until the source reads cleanly again (then titles differ anew).
+    for (const c of chunks) {
+      const prev = oldByKey.get(c.key);
+      if (prev && c.title === "Untitled session" && prev.title && prev.title !== "Untitled session") {
+        c.title = prev.title;
+      }
+    }
   }
 
   const unchanged = old && chunksUnchanged(old.chunks, chunks);
