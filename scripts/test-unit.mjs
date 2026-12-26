@@ -2208,7 +2208,6 @@ function restoreEnv(snap) {
         sourceType: "user-message",
         date: "2024-12-16T00:00:00.000Z",
         text: EVT,
-        origin: "data",
       },
     ];
     saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
@@ -2225,6 +2224,146 @@ function restoreEnv(snap) {
       "build eventsloss: meta untouched",
       JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-el:summary:summary:0", "sess-el:user-message:m1:0"]),
       `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build carrydedupe wiring: carried turn chunk duplicating a freshly derived events chunk is dropped (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-carrydedupe-"));
+  const stateDir = join(tmpRoot, "state");
+  const sessionDir = join(stateDir, "sess-cd");
+  const SUMMARY = "Carrydedupe summary describing the session work in sufficient detail here";
+  const SAME = "Carrydedupe shared event user message text long enough to index";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        type: "user.message",
+        id: "e1",
+        data: { content: SAME, messageId: "m1" },
+      }) + "\n",
+      "utf8"
+    );
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb.exec("CREATE VIEW turns AS SELECT 1 AS session_id");
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-cd", SUMMARY, "2024-12-19T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      setupDataDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-cd", "Event title", "2024-12-19T00:00:00.000Z");
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-cd:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-cd",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-19T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-cd:user-message:turn-0:0",
+        hash: createHash("sha1").update(SAME, "utf8").digest("hex"),
+        sessionId: "sess-cd",
+        title: SUMMARY,
+        sourceType: "user-message",
+        date: "2024-12-19T00:00:00.000Z",
+        text: SAME,
+      },
+      {
+        key: "sess-cd:user-message:m1:0",
+        hash: createHash("sha1").update(SAME, "utf8").digest("hex"),
+        sessionId: "sess-cd",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-19T00:00:00.000Z",
+        text: SAME,
+        origin: "data",
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build carrydedupe: build republishes with embed 0",
+      out.includes("reuse: 2, embed: 0") && out.includes("wrote index"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build carrydedupe: meta drops duplicate turn chunk",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-cd:summary:summary:0", "sess-cd:user-message:m1:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+    check(
+      "build carrydedupe: no stored chunks kept",
+      !out.includes("kept stored chunks for"),
+      out
     );
   } finally {
     restoreEnv(snap);

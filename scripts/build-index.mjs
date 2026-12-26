@@ -94,9 +94,13 @@ async function main() {
     // and would otherwise be misclassified as turn chunks.
     if (!storeReadable && !storeDbAbsent) {
       const present = new Set(chunks.map((c) => c.key));
+      // Mirror the reader's session+text dedupe: never carry a chunk whose
+      // text the freshly derived chunks already index under another key.
+      const presentText = new Set(chunks.map((c) => `${c.sessionId}\n${c.hash}`));
       let carried = 0;
       for (const oc of old.chunks) {
         if (present.has(oc.key)) continue;
+        if (presentText.has(`${oc.sessionId}\n${oc.hash}`)) continue;
         const carry =
           (sessionsReadFailed && oc.sourceType === "summary") ||
           (turnsReadFailed &&
@@ -130,9 +134,14 @@ async function main() {
       (f.source === eventsStateDir || f.source.endsWith("events.jsonl"))
   );
   const derivedDataDocs = docs.some((d) => d.origin === DATA_ORIGIN);
-  const oldHasDataChunks = old
-    ? old.chunks.some((c) => c.origin === DATA_ORIGIN)
-    : false;
+  // Legacy chunks (pre-origin indexes) have no origin field; classify by
+  // source type + key shape instead (events ids never look like turn-N).
+  const isDataChunk = (c) =>
+    c.origin === DATA_ORIGIN ||
+    (c.origin === undefined &&
+      !c.key.includes(":turn-") &&
+      (c.sourceType === "user-message" || c.sourceType === "assistant-message"));
+  const oldHasDataChunks = old ? old.chunks.some(isDataChunk) : false;
   const eventsLossRefuse = eventsReadFailed && !derivedDataDocs && oldHasDataChunks;
   assertSafeToPublish({
     docsCount: eventsLossRefuse ? 0 : chunks.length,
