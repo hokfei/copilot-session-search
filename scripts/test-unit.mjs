@@ -1779,6 +1779,8 @@ function restoreEnv(snap) {
   const SUMMARY = "Partialstore summary describing the session work in sufficient detail here";
   const TURN_USER = "Partialstore turn user message long enough to index here";
   const TECH = "Partialstore checkpoint technical detail long enough to index here";
+  const EVT1 = "Partialstore legacy event user message long enough to index 111";
+  const EVT2 = "Partialstore data event user message long enough to index 2222";
   const sessionStorePath = join(tmpRoot, "session-store.db");
   const dataDbPath = join(tmpRoot, "data.db");
   const indexBin = join(tmpRoot, "index.bin");
@@ -1873,8 +1875,27 @@ function restoreEnv(snap) {
         date: "2024-12-09T00:00:00.000Z",
         text: TECH,
       },
+      {
+        key: "sess-ps:user-message:m1:0",
+        hash: createHash("sha1").update(EVT1, "utf8").digest("hex"),
+        sessionId: "sess-ps",
+        title: "Legacy event title",
+        sourceType: "user-message",
+        date: "2024-12-09T00:00:00.000Z",
+        text: EVT1,
+      },
+      {
+        key: "sess-ps:user-message:turn-99:0",
+        hash: createHash("sha1").update(EVT2, "utf8").digest("hex"),
+        sessionId: "sess-ps",
+        title: "Data event title",
+        sourceType: "user-message",
+        date: "2024-12-09T00:00:00.000Z",
+        text: EVT2,
+        origin: "data",
+      },
     ];
-    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
 
     const out = runBuild();
     check(
@@ -1890,8 +1911,251 @@ function restoreEnv(snap) {
     const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
     const gotKeys = meta.chunks.map((c) => c.key);
     check(
-      "build partialstore: meta keeps turn chunk and drops checkpoint chunk",
+      "build partialstore: meta keeps turn chunk and drops checkpoint and events chunks",
       JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-ps:summary:summary:0", "sess-ps:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build noturns wiring: missing turns table converges, stored turn chunk drops (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-noturns-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Noturns summary describing the session work in sufficient detail here";
+  const TURN_USER = "Noturns turn user message long enough to index here now";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-nt", SUMMARY, "2024-12-11T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-nt:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-nt",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-11T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-nt:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-nt",
+        title: SUMMARY,
+        sourceType: "user-message",
+        date: "2024-12-11T00:00:00.000Z",
+        text: TURN_USER,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build noturns: missing turns table converges",
+      out.includes("reuse: 1, embed: 0") && out.includes("wrote index"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build noturns: meta drops turn chunk",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-nt:summary:summary:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+    check(
+      "build noturns: no carry-forward log",
+      !out.includes("kept stored chunks for"),
+      out
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build cpoutage wiring: unreadable checkpoints carry stored checkpoint chunk forward (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-cpoutage-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Cpoutage summary describing the session work in sufficient detail here";
+  const TECH = "Cpoutage checkpoint technical detail long enough to index here";
+  const sessionStorePath = join(tmpRoot, "session-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      setupStoreDb.exec(
+        "CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-cp", SUMMARY, "2024-12-12T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-cp:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-cp",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-12T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-cp:checkpoint-technical:checkpoint-1:0",
+        hash: createHash("sha1").update(TECH, "utf8").digest("hex"),
+        sessionId: "sess-cp",
+        title: SUMMARY,
+        sourceType: "checkpoint-technical",
+        date: "2024-12-12T00:00:00.000Z",
+        text: TECH,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build cpoutage: build reports nothing changed",
+      out.includes("nothing changed"),
+      out
+    );
+    check(
+      "build cpoutage: checkpoints failure reported",
+      out.includes("checkpoints unreadable"),
+      out
+    );
+    check(
+      "build cpoutage: kept stored chunks logged",
+      out.includes("kept stored chunks for 1 chunk(s)"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build cpoutage: meta still contains checkpoint chunk",
+      gotKeys.includes("sess-cp:checkpoint-technical:checkpoint-1:0"),
       `got=${JSON.stringify(gotKeys)}`
     );
   } finally {
@@ -2347,6 +2611,8 @@ function restoreEnv(snap) {
     check("read fixture db: sessionsReadable true", res.sessionsReadable === true, `got=${JSON.stringify(res.sessionsReadable)}`);
     check("read fixture db: turnsReadable true", res.turnsReadable === true, `got=${JSON.stringify(res.turnsReadable)}`);
     check("read fixture db: checkpointsReadable true", res.checkpointsReadable === true, `got=${JSON.stringify(res.checkpointsReadable)}`);
+    check("read fixture db: sessionsReadFailed false", res.sessionsReadFailed === false, `got=${JSON.stringify(res.sessionsReadFailed)}`);
+    check("read fixture db: turnsReadFailed false", res.turnsReadFailed === false, `got=${JSON.stringify(res.turnsReadFailed)}`);
   } finally {
     restoreEnv(snap);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
@@ -3037,6 +3303,7 @@ function restoreEnv(snap) {
     check("read fixture store-view: does not throw", threw === null, threw ? threw.message : "");
     check("read fixture store-view: storeTitleSourceAvailable false", res !== null && res.storeTitleSourceAvailable === false, `got=${JSON.stringify(res && res.storeTitleSourceAvailable)}`);
     check("read fixture store-view: sessions unreadable failure recorded", res !== null && res.failures.some((f) => f.source === dbPath && f.reason.startsWith("sessions unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
+    check("read fixture store-view: sessionsReadFailed true", res !== null && res.sessionsReadFailed === true, `got=${JSON.stringify(res && res.sessionsReadFailed)}`);
     check(
       "read fixture store-view: turn docs collected with placeholder title",
       res !== null && res.docs.length === 2 && res.docs.every((d) => d.title === "Untitled session"),
@@ -3077,6 +3344,8 @@ function restoreEnv(snap) {
     check("read fixture turns-view: storeReadable false", res !== null && res.storeReadable === false, `got=${JSON.stringify(res && res.storeReadable)}`);
     check("read fixture turns-view: sessionsReadable true", res !== null && res.sessionsReadable === true, `got=${JSON.stringify(res && res.sessionsReadable)}`);
     check("read fixture turns-view: turnsReadable false", res !== null && res.turnsReadable === false, `got=${JSON.stringify(res && res.turnsReadable)}`);
+    check("read fixture turns-view: turnsReadFailed true", res !== null && res.turnsReadFailed === true, `got=${JSON.stringify(res && res.turnsReadFailed)}`);
+    check("read fixture turns-view: sessionsReadFailed false", res !== null && res.sessionsReadFailed === false, `got=${JSON.stringify(res && res.sessionsReadFailed)}`);
     check("read fixture turns-view: checkpointsReadable true", res !== null && res.checkpointsReadable === true, `got=${JSON.stringify(res && res.checkpointsReadable)}`);
     check("read fixture turns-view: turns unreadable failure recorded", res !== null && res.failures.some((f) => f.source === dbPath && f.reason.startsWith("turns unreadable:")), `got=${JSON.stringify(res && res.failures)}`);
     check(

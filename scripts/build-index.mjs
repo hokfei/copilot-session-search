@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { extRoot, modelName, DATA_ORIGIN, sessionStoreDb } from "../lib/paths.mjs";
-import { readAllDocsWithFailures } from "../lib/read.mjs";
+import { extRoot, modelName, DATA_ORIGIN } from "../lib/paths.mjs";
+import { readAllDocsWithFailures, resolveSourcePaths } from "../lib/read.mjs";
 import { chunkText, chunkKey, sha1 } from "../lib/chunk.mjs";
 import { embedDocuments, disposeEmbedder } from "../lib/embed.mjs";
 import { loadIndex, saveIndex, assertSafeToPublish, modelFileIdentity, resolveIndexPaths, shouldFullReembed, chunksUnchanged, restoreStoredTitles, sweepStaleTempFiles, formatDoneLine, partialWarningSuffix } from "../lib/store.mjs";
@@ -33,7 +33,9 @@ async function main() {
     failures,
     titleSourceAvailable,
     sessionsReadable,
+    sessionsReadFailed,
     turnsReadable,
+    turnsReadFailed,
     checkpointsReadable,
     storeReadable,
     storeDbAbsent,
@@ -85,19 +87,23 @@ async function main() {
       }
     }
     // Session-store docs vanish when their table cannot be read. Carry
-    // stored chunks forward per failed table only (summaries<-sessions,
-    // turns<-turns, checkpoint-*<-checkpoints) instead of publishing an
-    // index without them; content from tables that read fine still drops
+    // stored chunks forward per failed table only (summaries<-sessions
+    // read failure, turns<-turns read failure, checkpoint-*<-checkpoints
+    // read failure) instead of publishing an index without them; content
+    // from tables that read fine (or are absent: schema drift) still drops
     // when it was deleted. They return naturally once the store reads again.
+    // The :turn- key check guards legacy chunks, which have no origin field
+    // and would otherwise be misclassified as turn chunks.
     if (!storeReadable && !storeDbAbsent) {
       const present = new Set(chunks.map((c) => c.key));
       let carried = 0;
       for (const oc of old.chunks) {
         if (present.has(oc.key)) continue;
         const carry =
-          (!sessionsReadable && oc.sourceType === "summary") ||
-          (!turnsReadable &&
+          (sessionsReadFailed && oc.sourceType === "summary") ||
+          (turnsReadFailed &&
             oc.origin !== DATA_ORIGIN &&
+            oc.key.includes(":turn-") &&
             (oc.sourceType === "user-message" || oc.sourceType === "assistant-message")) ||
           (!checkpointsReadable && oc.sourceType.startsWith("checkpoint-"));
         if (carry) {
@@ -108,7 +114,7 @@ async function main() {
       if (carried > 0) {
         console.log(`kept stored chunks for ${carried} chunk(s): session store unavailable`);
         failures.push({
-          source: sessionStoreDb,
+          source: resolveSourcePaths().sessionStore,
           reason: `${carried} stored chunk(s) kept: session store unavailable`,
         });
       }
