@@ -89,15 +89,25 @@ async function main() {
         console.log(`kept stored titles for ${kept} chunk(s): title source unavailable`);
       }
     }
-    // Summary docs vanish entirely when the sessions table cannot be read;
-    // carry the stored summary chunks forward instead of publishing an
-    // index without them (they return naturally once sessions reads again).
+    // Session-store docs vanish when the store cannot be read (absent DB,
+    // or missing/unreadable sessions table for summaries). Carry stored
+    // session-store chunks forward instead of publishing an index without
+    // them; they return naturally once the store reads again.
     if (!storeTitleSourceAvailable) {
       const present = new Set(chunks.map((c) => c.key));
+      let carried = 0;
       for (const oc of old.chunks) {
-        if (oc.sourceType === "summary" && !present.has(oc.key)) {
+        if (oc.origin !== DATA_ORIGIN && !present.has(oc.key)) {
           chunks.push({ ...oc });
+          carried++;
         }
+      }
+      if (carried > 0) {
+        console.log(`kept stored chunks for ${carried} chunk(s): session store unavailable`);
+        failures.push({
+          source: "session-store.db",
+          reason: `${carried} stored chunk(s) kept: session store unavailable`,
+        });
       }
     }
   }

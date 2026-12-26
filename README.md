@@ -77,7 +77,9 @@ npm run build
   rather than replaced with a placeholder (unless the embedding model
   changed or the index was rebuilt, which forces a full rebuild anyway), and
   the build says so when it kept titles; renames apply once the source is
-  readable again. A readable source with no row for a session publishes the
+  readable again. Session-store chunks (summaries, turns, checkpoints) are
+  likewise kept in the index while the session store cannot be read, and the
+  build says so. A readable source with no row for a session publishes the
   placeholder title instead.
 - For an hourly refresh: `npm run schedule` registers an OS scheduled task
   (Windows Task Scheduler, or prints a cron line elsewhere) that runs

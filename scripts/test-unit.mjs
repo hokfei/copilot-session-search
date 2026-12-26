@@ -1146,6 +1146,7 @@ function restoreEnv(snap) {
       {
         key: "sess-sr:user-message:turn-99:0",
         hash: createHash("sha1").update("ghost seed text for republish trigger", "utf8").digest("hex"),
+        origin: "data",
         sessionId: "sess-sr",
         title: "Ghost title",
         sourceType: "user-message",
@@ -1397,6 +1398,144 @@ function restoreEnv(snap) {
       "build summarykeep: kept stored titles logged",
       out.includes("kept stored titles for 2 chunk(s)"),
       out
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+// ---------------------------------------------------------------- build storekeep wiring: store-origin chunks kept when session store unavailable (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-storekeep-"));
+  const stateDir = join(tmpRoot, "state");
+  const sessionDir = join(stateDir, "sess-sk2");
+  const SUMMARY = "Storekeep summary describing the session work in sufficient detail here";
+  const TURN_USER = "Storekeep turn user message long enough to index";
+  const TECH = "Storekeep checkpoint technical detail long enough to index";
+  const EVT = "Storekeep event user message long enough to index here";
+  const sessionStorePath = join(tmpRoot, "no-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        type: "user.message",
+        id: "e1",
+        data: { content: EVT, messageId: "m1" },
+      }) + "\n",
+      "utf8"
+    );
+    const setupDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+      setupDb
+        .prepare("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+        .run("sess-sk2", "Event title", "2024-12-06T00:00:00.000Z");
+    } finally {
+      setupDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-sk2:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-sk2",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-06T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-sk2:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-sk2",
+        title: "Stored summary title",
+        sourceType: "user-message",
+        date: "2024-12-06T00:00:00.000Z",
+        text: TURN_USER,
+      },
+      {
+        key: "sess-sk2:checkpoint-technical:checkpoint-1:0",
+        hash: createHash("sha1").update(TECH, "utf8").digest("hex"),
+        sessionId: "sess-sk2",
+        title: "Stored summary title",
+        sourceType: "checkpoint-technical",
+        date: "2024-12-06T00:00:00.000Z",
+        text: TECH,
+      },
+      {
+        key: "sess-sk2:user-message:m1:0",
+        hash: createHash("sha1").update(EVT, "utf8").digest("hex"),
+        sessionId: "sess-sk2",
+        title: "Event title",
+        sourceType: "user-message",
+        date: "2024-12-06T00:00:00.000Z",
+        text: EVT,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out = runBuild();
+    check(
+      "build storekeep: build reports nothing changed",
+      out.includes("nothing changed"),
+      out
+    );
+    check(
+      "build storekeep: kept stored chunks logged",
+      out.includes("kept stored chunks for 3 chunk(s): session store unavailable"),
+      out
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build storekeep: meta still contains all seeded chunks",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-sk2:checkpoint-technical:checkpoint-1:0", "sess-sk2:summary:summary:0", "sess-sk2:user-message:m1:0", "sess-sk2:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
     );
   } finally {
     restoreEnv(snap);
