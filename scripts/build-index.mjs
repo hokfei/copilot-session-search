@@ -110,6 +110,8 @@ async function main() {
           (!checkpointsReadable && oc.sourceType.startsWith("checkpoint-"));
         if (carry) {
           chunks.push({ ...oc });
+          present.add(oc.key);
+          presentText.add(`${oc.sessionId}\n${oc.hash}`);
           carried++;
         }
       }
