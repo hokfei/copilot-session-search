@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { extRoot, modelName, DATA_ORIGIN } from "../lib/paths.mjs";
+import { extRoot, modelName, DATA_ORIGIN, sessionStoreDb } from "../lib/paths.mjs";
 import { readAllDocsWithFailures } from "../lib/read.mjs";
 import { chunkText, chunkKey, sha1 } from "../lib/chunk.mjs";
 import { embedDocuments, disposeEmbedder } from "../lib/embed.mjs";
@@ -56,30 +56,12 @@ async function main() {
     }
   }
 
-  assertSafeToPublish({
-    docsCount: docs.length,
-    failures,
-    oldChunks: old ? old.chunks.length : 0,
-  });
-  if (failures.length > 0) {
-    console.log(`WARNING: partial index — ${failures.length} source problem(s):`);
-    for (const f of failures) console.log(`WARNING:   ${f.source}: ${f.reason}`);
-  }
-  if (!titleSourceAvailable && docs.some((d) => d.origin === DATA_ORIGIN)) {
-    console.log("WARNING: title source (data.db) unavailable — event chunks may carry placeholder titles");
-  }
-
-  const oldByKey = new Map();
+  // Outage handling runs before the publish guard so carried chunks count
+  // as publishable content when a source produced no documents at all.
   if (old) {
-    old.chunks.forEach((c, i) => {
-      oldByKey.set(c.key, {
-        hash: c.hash,
-        vector: old.vectors.slice(i * old.dims, (i + 1) * old.dims),
-      });
-    });
-    // When the title source (data.db) is unavailable, events docs carry the
-    // placeholder title. Keep stored titles instead of republishing
-    // placeholders over them; renames apply again once the source reads.
+    // When a title source is unavailable, docs from it carry the placeholder
+    // title. Keep stored titles instead of republishing placeholders over
+    // them; renames apply again once the source reads.
     if (!titleSourceAvailable || !storeTitleSourceAvailable) {
       const kept = restoreStoredTitles(chunks, old.chunks, {
         restoreDataTitles: !titleSourceAvailable,
@@ -105,11 +87,34 @@ async function main() {
       if (carried > 0) {
         console.log(`kept stored chunks for ${carried} chunk(s): session store unavailable`);
         failures.push({
-          source: "session-store.db",
+          source: sessionStoreDb,
           reason: `${carried} stored chunk(s) kept: session store unavailable`,
         });
       }
     }
+  }
+
+  assertSafeToPublish({
+    docsCount: chunks.length,
+    failures,
+    oldChunks: old ? old.chunks.length : 0,
+  });
+  if (failures.length > 0) {
+    console.log(`WARNING: partial index — ${failures.length} source problem(s):`);
+    for (const f of failures) console.log(`WARNING:   ${f.source}: ${f.reason}`);
+  }
+  if (!titleSourceAvailable && docs.some((d) => d.origin === DATA_ORIGIN)) {
+    console.log("WARNING: title source (data.db) unavailable — event chunks may carry placeholder titles");
+  }
+
+  const oldByKey = new Map();
+  if (old) {
+    old.chunks.forEach((c, i) => {
+      oldByKey.set(c.key, {
+        hash: c.hash,
+        vector: old.vectors.slice(i * old.dims, (i + 1) * old.dims),
+      });
+    });
   }
 
   const unchanged = old && chunksUnchanged(old.chunks, chunks);

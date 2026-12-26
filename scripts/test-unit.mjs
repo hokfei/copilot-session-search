@@ -1542,6 +1542,151 @@ function restoreEnv(snap) {
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
+// ---------------------------------------------------------------- build storeonly wiring: stored chunks are the only source during store outage (spawned builder, temp sources/index)
+{
+  const tmpRoot = mkdtempSync(join(tmpdir(), "ss-unit-build-storeonly-"));
+  const stateDir = join(tmpRoot, "state");
+  const SUMMARY = "Storeonly summary describing the session work in sufficient detail here";
+  const TURN_USER = "Storeonly turn user message long enough to index here";
+  const sessionStorePath = join(tmpRoot, "no-store.db");
+  const dataDbPath = join(tmpRoot, "data.db");
+  const indexBin = join(tmpRoot, "index.bin");
+  const indexMeta = join(tmpRoot, "index.meta.json");
+  const indexLock = join(tmpRoot, "index.lock");
+  const missingModel = join(tmpRoot, "no-model.gguf");
+  const spawnEnv = {
+    ...process.env,
+    SESSION_SEARCH_SESSION_STORE_DB: sessionStorePath,
+    SESSION_SEARCH_DATA_DB: dataDbPath,
+    SESSION_SEARCH_STATE_DIR: stateDir,
+    SESSION_SEARCH_INDEX_BIN: indexBin,
+    SESSION_SEARCH_INDEX_META: indexMeta,
+    SESSION_SEARCH_INDEX_LOCK: indexLock,
+    SESSION_SEARCH_MODEL_PATH: missingModel,
+  };
+  const snap = snapshotEnv([
+    "SESSION_SEARCH_SESSION_STORE_DB",
+    "SESSION_SEARCH_DATA_DB",
+    "SESSION_SEARCH_STATE_DIR",
+    "SESSION_SEARCH_INDEX_BIN",
+    "SESSION_SEARCH_INDEX_META",
+    "SESSION_SEARCH_INDEX_LOCK",
+    "SESSION_SEARCH_MODEL_PATH",
+  ]);
+  function runBuild() {
+    try {
+      return execFileSync(process.execPath, ["scripts/build-index.mjs"], {
+        cwd: extRoot,
+        env: spawnEnv,
+        encoding: "utf8",
+        timeout: 120000,
+      });
+    } catch (err) {
+      return String(err.stdout || "") + String(err.stderr || "");
+    }
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const setupDataDb = new DatabaseSync(dataDbPath);
+    try {
+      setupDataDb.exec(
+        "CREATE TABLE sessions (id TEXT, title TEXT, created_at TEXT)"
+      );
+    } finally {
+      setupDataDb.close();
+    }
+    process.env.SESSION_SEARCH_SESSION_STORE_DB = spawnEnv.SESSION_SEARCH_SESSION_STORE_DB;
+    process.env.SESSION_SEARCH_DATA_DB = dataDbPath;
+    process.env.SESSION_SEARCH_STATE_DIR = stateDir;
+    process.env.SESSION_SEARCH_INDEX_BIN = indexBin;
+    process.env.SESSION_SEARCH_INDEX_META = indexMeta;
+    process.env.SESSION_SEARCH_INDEX_LOCK = indexLock;
+    process.env.SESSION_SEARCH_MODEL_PATH = missingModel;
+    const chunks = [
+      {
+        key: "sess-so:summary:summary:0",
+        hash: createHash("sha1").update(SUMMARY, "utf8").digest("hex"),
+        sessionId: "sess-so",
+        title: SUMMARY,
+        sourceType: "summary",
+        date: "2024-12-07T00:00:00.000Z",
+        text: SUMMARY,
+      },
+      {
+        key: "sess-so:user-message:turn-0:0",
+        hash: createHash("sha1").update(TURN_USER, "utf8").digest("hex"),
+        sessionId: "sess-so",
+        title: "Stored summary title",
+        sourceType: "user-message",
+        date: "2024-12-07T00:00:00.000Z",
+        text: TURN_USER,
+      },
+    ];
+    saveIndex([[1, 0, 0, 0], [1, 0, 0, 0]], chunks, 4, { name: "no-model.gguf" });
+
+    const out1 = runBuild();
+    check(
+      "build storeonly: outage build does not refuse empty index",
+      !out1.includes("refusing to publish") && !out1.includes("build failed:"),
+      out1
+    );
+    check(
+      "build storeonly: kept stored chunks logged",
+      out1.includes("kept stored chunks for 2 chunk(s): session store unavailable"),
+      out1
+    );
+    const meta = JSON.parse(readFileSync(indexMeta, "utf8"));
+    const gotKeys = meta.chunks.map((c) => c.key);
+    check(
+      "build storeonly: meta still contains both seeded chunks",
+      JSON.stringify([...gotKeys].sort()) === JSON.stringify(["sess-so:summary:summary:0", "sess-so:user-message:turn-0:0"]),
+      `got=${JSON.stringify(gotKeys)}`
+    );
+
+    const setupStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      setupStoreDb.exec(
+        "CREATE TABLE sessions (id TEXT, summary TEXT, created_at TEXT)"
+      );
+      setupStoreDb.exec(
+        "CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT)"
+      );
+      setupStoreDb
+        .prepare("INSERT INTO sessions (id, summary, created_at) VALUES (?, ?, ?)")
+        .run("sess-so", SUMMARY, "2024-12-07T00:00:00.000Z");
+      setupStoreDb
+        .prepare("INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)")
+        .run("sess-so", 0, TURN_USER, "", "2024-12-07T00:00:00.000Z");
+    } finally {
+      setupStoreDb.close();
+    }
+
+    const out2 = runBuild();
+    check(
+      "build storeonly: recovered store builds without failure",
+      !out2.includes("build failed:"),
+      out2
+    );
+
+    const deleteStoreDb = new DatabaseSync(sessionStorePath);
+    try {
+      deleteStoreDb.exec("DELETE FROM turns");
+      deleteStoreDb.exec("DELETE FROM sessions");
+    } finally {
+      deleteStoreDb.close();
+    }
+
+    const out3 = runBuild();
+    check(
+      "build storeonly: chunks drop after store recovers and rows deleted",
+      out3.includes("refusing to publish"),
+      out3
+    );
+  } finally {
+    restoreEnv(snap);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
 {
   check("partialWarningSuffix [] → empty", partialWarningSuffix([]) === "");
 }
